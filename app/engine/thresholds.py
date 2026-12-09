@@ -335,6 +335,17 @@ EITC_YEARS = {
 }
 EITC_CHILDLESS_AGE_RANGE = (25, 64)
 
+# Self-employment tax: 15.3% (26 U.S.C. 1401(a)-(b)) on net earnings,
+# which are 92.35% of net profit (26 U.S.C. 1402(a)(12)), owed only once
+# net earnings reach $400 (26 U.S.C. 1402(b)). Half of it is deducted
+# above the line (26 U.S.C. 164(f)), which lowers both AGI and EITC
+# earned income (IRS Pub. 596, Worksheet B). The Social Security part
+# stops at the wage base, far above every EITC income limit, so the
+# flat rate is exact for anyone the EITC screen can find eligible.
+SE_TAX_RATE = 0.153
+SE_NET_EARNINGS_SHARE = 0.9235
+SE_TAX_MIN_NET_EARNINGS = 400
+
 
 # --- Validity windows -------------------------------------------------
 
