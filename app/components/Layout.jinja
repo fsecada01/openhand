@@ -1,10 +1,21 @@
-{#def title="OpenHand" #}
+{#def
+  title="OpenHand",
+  path="/",
+  description="Describe your situation in your own words. OpenHand checks it against real federal program rules (SNAP, Medicaid/CHIP, Medicare, EITC) and hands you a plan. Free, no account, nothing you type is stored."
+#}
 <!doctype html>
 <html lang="en" data-theme="emerald">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title }}</title>
+  <meta name="description" content="{{ description }}">
+  <link rel="canonical" href="{{ public_base_url }}{{ path }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="OpenHand">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="{{ public_base_url }}{{ path }}">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤲</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -111,6 +122,8 @@
     <a href="/about" class="link ml-1">About this project</a>
     <span class="mx-1" aria-hidden="true">&middot;</span>
     <a href="/mission" class="link">Our mission</a>
+    <span class="mx-1" aria-hidden="true">&middot;</span>
+    <a href="{{ public_base_url }}/" class="link">{{ public_host }}</a>
   </footer>
   <div id="toast-container" class="toast toast-top toast-end z-50">
   </div>

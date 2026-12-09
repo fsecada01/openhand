@@ -943,3 +943,19 @@ def test_screen_phase_two_new_fact_regenerates_report(monkeypatch):
     assert seen["profile"].monthly_gross_income == 1_000
     assert seen["profile"].household_size == 4
     assert seen["profile"].state == "NY"
+
+
+def test_pages_point_canonical_and_og_at_tech_domain():
+    with TestClient(app) as client:
+        for path in ("/", "/about", "/mission"):
+            resp = client.get(path)
+            assert resp.status_code == 200
+            url = f"https://openhandnavigator.tech{path}"
+            assert f'<link rel="canonical" href="{url}">' in resp.text
+            assert f'<meta property="og:url" content="{url}">' in resp.text
+
+
+def test_footer_links_to_tech_domain():
+    with TestClient(app) as client:
+        resp = client.get("/")
+    assert 'href="https://openhandnavigator.tech/"' in resp.text
