@@ -5,7 +5,13 @@ the tax year whose return the household will file next.
 """
 
 from app.engine import thresholds as t
-from app.schemas import Determination, FilingStatus, HouseholdProfile, Status
+from app.schemas import (
+    BusinessStructure,
+    Determination,
+    FilingStatus,
+    HouseholdProfile,
+    Status,
+)
 
 APPLY_URL = (
     "https://www.irs.gov/credits-deductions/individuals/"
@@ -37,6 +43,25 @@ def estimate_credit(
     return max(0, round(credit))
 
 
+def half_self_employment_tax(profile: HouseholdProfile) -> float:
+    """Annual deductible half of self-employment tax, or 0.
+
+    Applies where net profit stands in for earned income: gross
+    receipts were reported and the business isn't an S-Corp (an
+    S-Corp owner's W-2 wages carry payroll tax, not self-employment
+    tax, and K-1 distributions carry neither).
+    """
+    if profile.business_structure == BusinessStructure.s_corp:
+        return 0.0
+    net_monthly = profile.self_employment_net_monthly
+    if net_monthly is None:
+        return 0.0
+    net_earnings = net_monthly * 12 * t.SE_NET_EARNINGS_SHARE
+    if net_earnings < t.SE_TAX_MIN_NET_EARNINGS:
+        return 0.0
+    return net_earnings * t.SE_TAX_RATE / 2
+
+
 def _children(kids: int) -> str:
     """'no qualifying children', '1 qualifying child', '3 or more ...'."""
     if kids == 0:
@@ -65,7 +90,10 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
     # S-Corp: only W-2 wages count as earned income (K-1 distributions
     # are explicitly excluded by the IRS). Sole proprietor/1099: net
     # profit, not gross receipts. Everyone else: unchanged.
-    annual_earned = profile.eitc_earned_income_monthly * 12
+    # Self-employed: net profit less the deductible half of
+    # self-employment tax, for both earned income and AGI.
+    se_deduction = half_self_employment_tax(profile)
+    annual_earned = profile.eitc_earned_income_monthly * 12 - se_deduction
     if annual_earned <= 0:
         return _det(
             year,
@@ -96,7 +124,7 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
     # Self-employed/S-Corp households: use the same MAGI-style figure
     # as Medicaid (falls back to unchanged monthly_gross_income when
     # not self-employed) rather than raw gross receipts.
-    annual = profile.magi_income_monthly * 12
+    annual = profile.magi_income_monthly * 12 - se_deduction
 
     if kids == 0:
         lo, hi = t.EITC_CHILDLESS_AGE_RANGE
@@ -145,6 +173,12 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
         f"${phaseout_income:,.0f} is within the ${limit:,} limit for "
         f"{_children(kids)}.",
     ]
+    if se_deduction > 0:
+        reasons.append(
+            "Self-employment income is counted after taking off the "
+            f"deductible half of self-employment tax (about "
+            f"${se_deduction:,.0f} a year)."
+        )
     if kids > 0:
         reasons.append(
             "Note: the IRS 'qualifying child' test also checks "

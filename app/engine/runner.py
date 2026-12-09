@@ -6,7 +6,7 @@ from app.engine import eitc, medicaid, medicare, snap
 from app.engine import thresholds as t
 from app.schemas import Determination, HouseholdProfile, Status
 
-ENGINE_VERSION = "0.4.0-poc"
+ENGINE_VERSION = "0.5.0-poc"
 
 
 def us_today() -> date:

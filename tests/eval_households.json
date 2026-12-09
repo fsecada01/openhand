@@ -195,6 +195,24 @@
       "absent": ["medicare_disability", "medicaid_pregnant"]
     },
     {
+      "name": "oh_sole_proprietor_two_kids_eitc_se_tax_ty2026",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 1500, "num_children": 2,
+        "filing_status": "head_of_household", "adult_age": 34,
+        "is_self_employed": true, "business_structure": "sole_proprietor",
+        "monthly_gross_receipts": 2000, "monthly_business_expenses": 500
+      },
+      "expected": {
+        "snap": "likely_eligible",
+        "medicaid_adult": "likely_eligible",
+        "medicaid_chip_children": "likely_eligible",
+        "eitc": "likely_eligible"
+      },
+      "absent": ["medicare_disability", "medicaid_pregnant"]
+    },
+    {
       "name": "oh_single_adult_date_outside_every_window",
       "as_of": "2099-01-01",
       "profile": {

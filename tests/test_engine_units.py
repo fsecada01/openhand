@@ -4,6 +4,8 @@ rule that the engine package never touches the LLM layer.
 
 from pathlib import Path
 
+import pytest
+
 from app.engine import eitc, medicaid, medicare, snap, thresholds
 from app.schemas import HouseholdProfile, Status
 
@@ -468,3 +470,81 @@ def test_eitc_wording_without_children():
         TY2026,
     )
     assert "the most for no qualifying children is $664" in d.estimated_benefit
+
+
+# --- EITC: self-employment tax ---------------------------------------------
+# Net earnings are 92.35% of net profit; half of the 15.3% tax on them
+# (7.064775% of net profit) comes off both earned income and AGI.
+
+
+def _oh_sole_proprietor(monthly_net: float) -> HouseholdProfile:
+    """A head of household in Ohio with two children and a sole
+    proprietorship netting `monthly_net` ($500 a month of expenses)."""
+    return profile(
+        household_size=3,
+        monthly_gross_income=monthly_net,
+        num_children=2,
+        filing_status="head_of_household",
+        adult_age=34,
+        is_self_employed=True,
+        business_structure="sole_proprietor",
+        monthly_gross_receipts=monthly_net + 500,
+        monthly_business_expenses=500,
+    )
+
+
+def test_half_self_employment_tax():
+    # $18,000 x 92.35% x 15.3% / 2 = $1,271.66
+    deduction = eitc.half_self_employment_tax(_oh_sole_proprietor(1_500))
+    assert deduction == pytest.approx(1_271.6595)
+
+
+def test_eitc_self_employed_phase_in():
+    # ($18,000 - $1,271.66) x 40% = $6,691.34
+    d = eitc.screen(_oh_sole_proprietor(1_500), TY2026)
+    assert d.estimated_benefit.startswith("about $6,691 ")
+    assert any("about $1,272 a year" in r for r in d.reasons)
+
+
+def test_eitc_self_employed_phaseout():
+    # $42,000 - $2,967.21 = $39,032.79
+    # $7,316 - 21.06% x ($39,032.79 - $23,890) = $4,126.93
+    d = eitc.screen(_oh_sole_proprietor(3_500), TY2026)
+    assert d.estimated_benefit.startswith("about $4,127 ")
+
+
+def test_eitc_self_employment_deduction_can_bring_income_under_limit():
+    # $62,400 of profit is over the $58,629 limit, but less the
+    # $4,408.42 deduction it is $57,991.58:
+    # $7,316 - 21.06% x ($57,991.58 - $23,890) = $134.21
+    d = eitc.screen(_oh_sole_proprietor(5_200), TY2026)
+    assert d.status == Status.likely_eligible
+    assert d.estimated_benefit.startswith("about $134 ")
+
+
+def test_no_self_employment_tax_under_400_of_net_earnings():
+    # $360 x 92.35% = $332.46, under $400, so no tax and no deduction:
+    # $360 x 40% = $144.
+    p = _oh_sole_proprietor(30)
+    assert eitc.half_self_employment_tax(p) == 0
+    assert eitc.screen(p, TY2026).estimated_benefit.startswith("about $144 ")
+
+
+def test_s_corp_wages_carry_no_self_employment_deduction():
+    p = profile(
+        household_size=3,
+        monthly_gross_income=1_400,
+        num_children=2,
+        filing_status="head_of_household",
+        adult_age=34,
+        is_self_employed=True,
+        business_structure="s_corp",
+        monthly_w2_wages_from_business=1_400,
+        monthly_k1_distributions=0,
+    )
+    assert eitc.half_self_employment_tax(p) == 0
+    assert eitc.screen(p, TY2026).estimated_benefit.startswith("about $6,720 ")
+
+
+def test_wage_earners_carry_no_self_employment_deduction():
+    assert eitc.half_self_employment_tax(_oh_parent(1_400)) == 0
