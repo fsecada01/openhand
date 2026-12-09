@@ -1,4 +1,8 @@
-"""EITC screening, tax year 2025 (returns filed in 2026)."""
+"""EITC screening against one tax year's parameters.
+
+The runner picks the year from the validity windows in `thresholds`:
+the tax year whose returns are filed in the calendar year screened.
+"""
 
 from app.engine import thresholds as t
 from app.schemas import Determination, FilingStatus, HouseholdProfile, Status
@@ -9,7 +13,31 @@ APPLY_URL = (
 )
 
 
-def _det(status, reasons, benefit=None):
+def estimate_credit(
+    bracket: t.EitcBracket,
+    annual_earned: float,
+    annual_income: float,
+    married_joint: bool,
+) -> int:
+    """Estimated credit in whole dollars (26 U.S.C. 32(a)).
+
+    The credit builds at `credit_rate` on earned income up to the
+    maximum, then is reduced by `phaseout_rate` on whichever is larger,
+    AGI or earned income, above the phaseout threshold. The IRS's own
+    table works in $50 bands, so a filed amount can differ by a few
+    dollars; callers present this as "about".
+    """
+    credit = min(bracket.credit_rate * annual_earned, bracket.max_credit)
+    start = (
+        bracket.phaseout_start_mfj if married_joint else bracket.phaseout_start
+    )
+    over = max(annual_income, annual_earned) - start
+    if over > 0:
+        credit -= bracket.phaseout_rate * over
+    return max(0, round(credit))
+
+
+def _det(year: t.EitcYear, status, reasons, benefit=None):
     return Determination(
         program="eitc",
         program_name="Earned Income Tax Credit (EITC)",
@@ -17,18 +45,19 @@ def _det(status, reasons, benefit=None):
         reasons=reasons,
         estimated_benefit=benefit,
         apply_url=APPLY_URL,
-        data_vintage=t.EITC_DATA_VINTAGE,
-        source_url=APPLY_URL,
+        data_vintage=year.vintage,
+        source_url=year.source_url,
     )
 
 
-def screen(profile: HouseholdProfile) -> Determination:
+def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
     # S-Corp: only W-2 wages count as earned income (K-1 distributions
     # are explicitly excluded by the IRS). Sole proprietor/1099: net
     # profit, not gross receipts. Everyone else: unchanged.
     annual_earned = profile.eitc_earned_income_monthly * 12
     if annual_earned <= 0:
         return _det(
+            year,
             Status.likely_ineligible,
             [
                 "The EITC requires income from work (a job or "
@@ -37,19 +66,22 @@ def screen(profile: HouseholdProfile) -> Determination:
         )
 
     invest = profile.annual_investment_income or 0
-    if invest > t.EITC_INVESTMENT_INCOME_LIMIT:
+    if invest > year.investment_income_limit:
         return _det(
+            year,
             Status.likely_ineligible,
             [
                 f"Investment income ${invest:,.0f} is over the "
-                f"${t.EITC_INVESTMENT_INCOME_LIMIT:,} limit.",
+                f"${year.investment_income_limit:,} limit.",
             ],
         )
 
     kids = min(profile.num_children, 3)
-    single_limit, mfj_limit, max_credit = t.EITC_TABLE[kids]
+    bracket = year.brackets[kids]
     is_mfj = profile.filing_status == FilingStatus.married_joint
-    limit = mfj_limit if is_mfj else single_limit
+    limit = (
+        bracket.completed_phaseout_mfj if is_mfj else bracket.completed_phaseout
+    )
     # Self-employed/S-Corp households: use the same MAGI-style figure
     # as Medicaid (falls back to unchanged monthly_gross_income when
     # not self-employed) rather than raw gross receipts.
@@ -61,6 +93,7 @@ def screen(profile: HouseholdProfile) -> Determination:
             lo <= profile.adult_age <= hi
         ):
             return _det(
+                year,
                 Status.likely_ineligible,
                 [
                     "Without qualifying children, the EITC requires "
@@ -70,6 +103,7 @@ def screen(profile: HouseholdProfile) -> Determination:
 
     if annual > limit:
         return _det(
+            year,
             Status.likely_ineligible,
             [
                 f"Estimated annual income ${annual:,.0f} is above the "
@@ -79,7 +113,21 @@ def screen(profile: HouseholdProfile) -> Determination:
             ],
         )
 
-    benefit = f"up to ${max_credit:,} when you file your tax return"
+    estimate = estimate_credit(bracket, annual_earned, annual, is_mfj)
+    if estimate == 0:
+        return _det(
+            year,
+            Status.likely_ineligible,
+            [
+                f"Estimated annual income ${annual:,.0f} is at the top of "
+                "the phaseout range, where the credit works out to $0.",
+            ],
+        )
+    benefit = (
+        f"about ${estimate:,} when you file your tax return "
+        f"(the most for {'3 or more' if kids == 3 else kids} qualifying "
+        f"children is ${bracket.max_credit:,})"
+    )
     reasons = [
         f"You have income from work and estimated annual income "
         f"${annual:,.0f} is within the ${limit:,} limit for "
@@ -98,5 +146,5 @@ def screen(profile: HouseholdProfile) -> Determination:
             "Note: with no qualifying children you must be 25-64 "
             "years old to claim it."
         )
-        return _det(Status.possibly_eligible, reasons, benefit)
-    return _det(Status.likely_eligible, reasons, benefit)
+        return _det(year, Status.possibly_eligible, reasons, benefit)
+    return _det(year, Status.likely_eligible, reasons, benefit)

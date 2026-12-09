@@ -22,6 +22,9 @@ def _screen_fy2027(profile: HouseholdProfile):
     return snap.screen(profile, thresholds.SNAP_YEARS["FY2027"])
 
 
+TY2026 = thresholds.EITC_YEARS["TY2026"]
+
+
 # --- architecture guard ------------------------------------------------
 
 
@@ -77,17 +80,19 @@ def test_snap_elderly_skips_gross_test():
 
 
 def test_eitc_requires_earned_income():
-    d = eitc.screen(profile(monthly_earned_income=0))
+    d = eitc.screen(profile(monthly_earned_income=0), TY2026)
     assert d.status == Status.likely_ineligible
 
 
 def test_eitc_childless_age_gate():
-    d = eitc.screen(profile(monthly_gross_income=1_000, adult_age=22))
+    d = eitc.screen(profile(monthly_gross_income=1_000, adult_age=22), TY2026)
     assert d.status == Status.likely_ineligible
 
 
 def test_eitc_investment_income_gate():
-    d = eitc.screen(profile(annual_investment_income=12_000, adult_age=30))
+    d = eitc.screen(
+        profile(annual_investment_income=12_500, adult_age=30), TY2026
+    )
     assert d.status == Status.likely_ineligible
 
 
@@ -305,7 +310,8 @@ def test_eitc_s_corp_excludes_k1_from_earned_income():
             monthly_w2_wages_from_business=0,
             monthly_k1_distributions=3_000,
             adult_age=30,
-        )
+        ),
+        TY2026,
     )
     assert d.status == Status.likely_ineligible
     assert any("income from work" in r for r in d.reasons)
@@ -319,14 +325,16 @@ def test_eitc_s_corp_distributions_still_count_toward_income_limit():
             monthly_w2_wages_from_business=500,
             monthly_k1_distributions=5_000,
             adult_age=30,
-        )
+        ),
+        TY2026,
     )
     assert d.status == Status.likely_ineligible
 
 
 def test_eitc_qualifying_child_caveat_present():
     d = eitc.screen(
-        profile(monthly_gross_income=1_000, num_children=1, adult_age=30)
+        profile(monthly_gross_income=1_000, num_children=1, adult_age=30),
+        TY2026,
     )
     assert d.status == Status.likely_eligible
     assert any("relationship" in r.lower() for r in d.reasons)
@@ -334,6 +342,84 @@ def test_eitc_qualifying_child_caveat_present():
 
 def test_eitc_qualifying_child_caveat_absent_without_children():
     d = eitc.screen(
-        profile(monthly_gross_income=1_000, num_children=0, adult_age=30)
+        profile(monthly_gross_income=1_000, num_children=0, adult_age=30),
+        TY2026,
     )
     assert not any("relationship" in r.lower() for r in d.reasons)
+
+
+# --- EITC: credit estimate (26 U.S.C. 32(a)) -------------------------------
+# Expected amounts are worked by hand from Rev. Proc. 2025-32 sec. 4.06
+# and the statutory credit and phaseout percentages.
+
+
+def _oh_parent(monthly: int) -> HouseholdProfile:
+    """A head of household in Ohio with two children, earning `monthly`."""
+    return profile(
+        household_size=3,
+        monthly_gross_income=monthly,
+        monthly_earned_income=monthly,
+        num_children=2,
+        filing_status="head_of_household",
+        adult_age=34,
+    )
+
+
+def test_eitc_phase_in_estimate():
+    # $16,800 a year x 40% = $6,720, below the $7,316 maximum.
+    d = eitc.screen(_oh_parent(1_400), TY2026)
+    assert d.status == Status.likely_eligible
+    assert d.estimated_benefit.startswith("about $6,720 ")
+    assert "$7,316" in d.estimated_benefit
+
+
+def test_eitc_plateau_pays_the_maximum():
+    # $20,400 is past the $18,290 earned income amount and under the
+    # $23,890 phaseout threshold.
+    d = eitc.screen(_oh_parent(1_700), TY2026)
+    assert d.estimated_benefit.startswith("about $7,316 ")
+
+
+def test_eitc_phaseout_estimate_head_of_household():
+    # $7,316 - 21.06% x ($40,200 - $23,890) = $3,881.11
+    d = eitc.screen(_oh_parent(3_350), TY2026)
+    assert d.estimated_benefit.startswith("about $3,881 ")
+
+
+def test_eitc_phaseout_estimate_married_joint():
+    # $7,316 - 21.06% x ($40,200 - $31,160) = $5,412.18
+    d = eitc.screen(
+        profile(
+            household_size=4,
+            monthly_gross_income=3_350,
+            monthly_earned_income=3_350,
+            num_children=2,
+            filing_status="married_joint",
+            adult_age=34,
+        ),
+        TY2026,
+    )
+    assert d.estimated_benefit.startswith("about $5,412 ")
+
+
+def test_eitc_tables_are_internally_consistent():
+    """Each published amount follows from the statutory percentages.
+
+    Catches a mistyped table value: the maximum credit is the earned
+    income amount times the credit rate, and the credit reaches $0 at
+    the completed phaseout amount (both to within the IRS's rounding).
+    """
+    for year in thresholds.EITC_YEARS.values():
+        for kids, b in year.brackets.items():
+            assert (
+                abs(b.earned_income_amount * b.credit_rate - b.max_credit) <= 1
+            ), (
+                year.vintage,
+                kids,
+            )
+            for start, done in (
+                (b.phaseout_start, b.completed_phaseout),
+                (b.phaseout_start_mfj, b.completed_phaseout_mfj),
+            ):
+                zero_at = start + b.max_credit / b.phaseout_rate
+                assert abs(zero_at - done) <= 1, (year.vintage, kids, done)

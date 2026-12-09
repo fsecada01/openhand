@@ -90,8 +90,9 @@ def evaluate(
 
     results.append(medicare.screen(profile))
 
-    if t.resolve("eitc", as_of):
-        results.append(eitc.screen(profile))
+    eitc_set = t.resolve("eitc", as_of)
+    if eitc_set:
+        results.append(eitc.screen(profile, t.EITC_YEARS[eitc_set.key]))
     else:
         results.append(
             _stale(
