@@ -129,8 +129,8 @@ def test_eitc_table_selected_by_date():
         monthly_earned_income=1_000,
         annual_investment_income=12_000,
     )
-    old = by_program(evaluate(p, as_of=date(2026, 12, 31)))["eitc"]
-    new = by_program(evaluate(p, as_of=date(2027, 1, 1)))["eitc"]
+    old = by_program(evaluate(p, as_of=date(2026, 12, 8)))["eitc"]
+    new = by_program(evaluate(p, as_of=date(2026, 12, 9)))["eitc"]
     assert old.status == Status.likely_ineligible
     assert new.status == Status.likely_eligible
     assert "Tax year 2025" in old.data_vintage
@@ -140,8 +140,8 @@ def test_eitc_table_selected_by_date():
 
 
 def test_eitc_window_boundaries():
-    assert t.resolve("eitc", date(2026, 12, 31)).key == "TY2025"
-    assert t.resolve("eitc", date(2027, 1, 1)).key == "TY2026"
+    assert t.resolve("eitc", date(2026, 12, 8)).key == "TY2025"
+    assert t.resolve("eitc", date(2026, 12, 9)).key == "TY2026"
     assert t.resolve("eitc", date(2027, 12, 31)).key == "TY2026"
     assert t.resolve("eitc", date(2028, 1, 1)) is None
 

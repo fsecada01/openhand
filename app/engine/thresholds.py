@@ -2,9 +2,9 @@
 
 Guideline-year is PER PROGRAM, not global: SNAP FY2027 uses the fixed
 USDA COLA table (derived from 2026 FPL); Medicaid/CHIP screening in
-mid-2026 uses the 2026 HHS poverty guidelines; EITC uses the tax year
-whose returns are filed in the calendar year being screened (tax year
-2025 during 2026, tax year 2026 during 2027).
+mid-2026 uses the 2026 HHS poverty guidelines; EITC uses tax year 2025
+until 2026-12-08 and tax year 2026 from 2026-12-09, the tax year whose
+return a household will file next.
 
 Sources:
 - HHS poverty guidelines: https://aspe.hhs.gov/topics/
@@ -395,14 +395,15 @@ THRESHOLD_SETS = (
         source_url=_POVERTY_SOURCE,
         last_verified=date(2026, 7, 13),
     ),
-    # Each tax year's parameters serve the returns filed in the
-    # following calendar year.
+    # Tax year 2026 applies from 2026-12-09: by then the tax-year-2025
+    # filing season is long over and the next return a household files
+    # is for 2026. Load tax year 2027 once its revenue procedure is out.
     ThresholdSet(
         program="eitc",
         key="TY2025",
         vintage=EITC_YEARS["TY2025"].vintage,
         effective_from=date(2026, 1, 1),
-        effective_through=date(2026, 12, 31),
+        effective_through=date(2026, 12, 8),
         source_url=EITC_YEARS["TY2025"].source_url,
         last_verified=date(2026, 12, 9),
     ),
@@ -410,7 +411,7 @@ THRESHOLD_SETS = (
         program="eitc",
         key="TY2026",
         vintage=EITC_YEARS["TY2026"].vintage,
-        effective_from=date(2027, 1, 1),
+        effective_from=date(2026, 12, 9),
         effective_through=date(2027, 12, 31),
         source_url=EITC_YEARS["TY2026"].source_url,
         last_verified=date(2026, 12, 9),

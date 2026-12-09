@@ -423,3 +423,48 @@ def test_eitc_tables_are_internally_consistent():
             ):
                 zero_at = start + b.max_credit / b.phaseout_rate
                 assert abs(zero_at - done) <= 1, (year.vintage, kids, done)
+
+
+def test_eitc_credit_that_rounds_to_zero_is_ineligible():
+    # $58,628.40 is just under the $58,629 completed phaseout:
+    # $7,316 - 21.06% x ($58,628.40 - $23,890) = $0.09, which rounds to $0.
+    d = eitc.screen(_oh_parent(4_885.70), TY2026)
+    assert d.status == Status.likely_ineligible
+    assert d.estimated_benefit is None
+    assert any("works out to $0" in r for r in d.reasons)
+
+
+def test_eitc_limit_uses_earned_income_when_larger_than_agi():
+    # The credit phases out on AGI or earned income, whichever is
+    # larger, so $60,000 earned is over the $58,629 limit even when the
+    # income figure used for AGI is lower.
+    d = eitc.screen(
+        profile(
+            household_size=3,
+            monthly_gross_income=1_000,
+            monthly_earned_income=5_000,
+            num_children=2,
+            filing_status="head_of_household",
+            adult_age=34,
+        ),
+        TY2026,
+    )
+    assert d.status == Status.likely_ineligible
+    assert any("$60,000 is above the $58,629 limit" in r for r in d.reasons)
+
+
+def test_eitc_wording_uses_singular_for_one_child():
+    d = eitc.screen(
+        profile(monthly_gross_income=1_000, num_children=1, adult_age=30),
+        TY2026,
+    )
+    assert "the most for 1 qualifying child is $4,427" in d.estimated_benefit
+    assert any("1 qualifying child." in r for r in d.reasons)
+
+
+def test_eitc_wording_without_children():
+    d = eitc.screen(
+        profile(monthly_gross_income=1_000, num_children=0, adult_age=30),
+        TY2026,
+    )
+    assert "the most for no qualifying children is $664" in d.estimated_benefit

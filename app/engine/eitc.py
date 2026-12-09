@@ -1,7 +1,7 @@
 """EITC screening against one tax year's parameters.
 
 The runner picks the year from the validity windows in `thresholds`:
-the tax year whose returns are filed in the calendar year screened.
+the tax year whose return the household will file next.
 """
 
 from app.engine import thresholds as t
@@ -35,6 +35,17 @@ def estimate_credit(
     if over > 0:
         credit -= bracket.phaseout_rate * over
     return max(0, round(credit))
+
+
+def _children(kids: int) -> str:
+    """'no qualifying children', '1 qualifying child', '3 or more ...'."""
+    if kids == 0:
+        return "no qualifying children"
+    if kids == 1:
+        return "1 qualifying child"
+    if kids >= 3:
+        return "3 or more qualifying children"
+    return f"{kids} qualifying children"
 
 
 def _det(year: t.EitcYear, status, reasons, benefit=None):
@@ -101,15 +112,16 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
                 ],
             )
 
-    if annual > limit:
+    # The credit phases out on AGI or earned income, whichever is
+    # larger (26 U.S.C. 32(a)(2)(B)), so the limit applies to both.
+    phaseout_income = max(annual, annual_earned)
+    if phaseout_income > limit:
         return _det(
             year,
             Status.likely_ineligible,
             [
-                f"Estimated annual income ${annual:,.0f} is above the "
-                f"${limit:,} limit for "
-                f"{'3 or more' if kids == 3 else kids} qualifying "
-                "children.",
+                f"Estimated annual income ${phaseout_income:,.0f} is above "
+                f"the ${limit:,} limit for {_children(kids)}.",
             ],
         )
 
@@ -119,19 +131,19 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
             year,
             Status.likely_ineligible,
             [
-                f"Estimated annual income ${annual:,.0f} is at the top of "
-                "the phaseout range, where the credit works out to $0.",
+                f"Estimated annual income ${phaseout_income:,.0f} is at "
+                "the top of the phaseout range, where the credit works out "
+                "to $0.",
             ],
         )
     benefit = (
         f"about ${estimate:,} when you file your tax return "
-        f"(the most for {'3 or more' if kids == 3 else kids} qualifying "
-        f"children is ${bracket.max_credit:,})"
+        f"(the most for {_children(kids)} is ${bracket.max_credit:,})"
     )
     reasons = [
         f"You have income from work and estimated annual income "
-        f"${annual:,.0f} is within the ${limit:,} limit for "
-        f"{'3 or more' if kids == 3 else kids} qualifying children.",
+        f"${phaseout_income:,.0f} is within the ${limit:,} limit for "
+        f"{_children(kids)}.",
     ]
     if kids > 0:
         reasons.append(
