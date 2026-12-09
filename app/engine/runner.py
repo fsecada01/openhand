@@ -6,7 +6,7 @@ from app.engine import eitc, medicaid, medicare, snap
 from app.engine import thresholds as t
 from app.schemas import Determination, HouseholdProfile, Status
 
-ENGINE_VERSION = "0.3.0-poc"
+ENGINE_VERSION = "0.4.0-poc"
 
 
 def us_today() -> date:
@@ -90,8 +90,9 @@ def evaluate(
 
     results.append(medicare.screen(profile))
 
-    if t.resolve("eitc", as_of):
-        results.append(eitc.screen(profile))
+    eitc_set = t.resolve("eitc", as_of)
+    if eitc_set:
+        results.append(eitc.screen(profile, t.EITC_YEARS[eitc_set.key]))
     else:
         results.append(
             _stale(
