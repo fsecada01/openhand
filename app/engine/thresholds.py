@@ -2,8 +2,9 @@
 
 Guideline-year is PER PROGRAM, not global: SNAP FY2027 uses the fixed
 USDA COLA table (derived from 2026 FPL); Medicaid/CHIP screening in
-mid-2026 uses the 2026 HHS poverty guidelines; EITC uses tax-year-2025
-parameters (returns filed in 2026).
+mid-2026 uses the 2026 HHS poverty guidelines; EITC uses tax year 2025
+until 2026-12-08 and tax year 2026 from 2026-12-09, the tax year whose
+return a household will file next.
 
 Sources:
 - HHS poverty guidelines: https://aspe.hhs.gov/topics/
@@ -12,8 +13,10 @@ Sources:
   default/files/guidance-documents/fna.snap-cola2027.pdf
 - KFF Medicaid expansion tracker: https://www.kff.org/medicaid/
   status-of-state-medicaid-expansion-decisions/
-- IRS EITC tables (Rev. Proc. 2024-40): https://www.irs.gov/
-  credits-deductions/individuals/earned-income-tax-credit
+- IRS EITC parameters: Rev. Proc. 2024-40 (tax year 2025),
+  https://www.irs.gov/pub/irs-drop/rp-24-40.pdf, section 3.06; and
+  Rev. Proc. 2025-32 (tax year 2026),
+  https://www.irs.gov/pub/irs-drop/rp-25-32.pdf, section 4.06.
 """
 
 from collections.abc import Mapping
@@ -255,16 +258,80 @@ CHILD_MEDIAN_PCT = 2.55
 PREGNANT_FLOOR_PCT = 1.38
 PREGNANT_COMMON_PCT = 2.00
 
-# --- EITC, tax year 2025 (filed in 2026) ------------------------------
+# --- EITC ---------------------------------------------------------------
+# One table per tax year, selected by the validity windows below. The
+# credit and phaseout percentages are fixed by statute (26 U.S.C.
+# 32(b)(1)); the dollar amounts are inflation-adjusted every year by an
+# IRS revenue procedure.
 
-EITC_DATA_VINTAGE = "Tax year 2025 (Rev. Proc. 2024-40)"
-EITC_INVESTMENT_INCOME_LIMIT = 11_950
-# {qualifying_children: (single/HoH limit, MFJ limit, max credit)}
-EITC_TABLE = {
-    0: (19_104, 26_214, 649),
-    1: (50_434, 57_554, 4_328),
-    2: (57_310, 64_430, 7_152),
-    3: (61_555, 68_675, 8_046),
+
+@dataclass(frozen=True)
+class EitcBracket:
+    """EITC parameters for one number of qualifying children."""
+
+    credit_rate: float
+    earned_income_amount: int
+    max_credit: int
+    phaseout_rate: float
+    phaseout_start: int
+    phaseout_start_mfj: int
+    completed_phaseout: int
+    completed_phaseout_mfj: int
+
+
+@dataclass(frozen=True)
+class EitcYear:
+    """One tax year of EITC parameters."""
+
+    vintage: str
+    source_url: str
+    investment_income_limit: int
+    # {qualifying children (3 means 3 or more): bracket}
+    brackets: Mapping[int, EitcBracket]
+
+    def __post_init__(self):
+        object.__setattr__(self, "brackets", MappingProxyType(self.brackets))
+
+
+EITC_YEARS = {
+    "TY2025": EitcYear(
+        vintage="Tax year 2025 (Rev. Proc. 2024-40)",
+        source_url="https://www.irs.gov/pub/irs-drop/rp-24-40.pdf",
+        investment_income_limit=11_950,
+        brackets={
+            0: EitcBracket(
+                0.0765, 8_490, 649, 0.0765, 10_620, 17_730, 19_104, 26_214
+            ),
+            1: EitcBracket(
+                0.34, 12_730, 4_328, 0.1598, 23_350, 30_470, 50_434, 57_554
+            ),
+            2: EitcBracket(
+                0.40, 17_880, 7_152, 0.2106, 23_350, 30_470, 57_310, 64_430
+            ),
+            3: EitcBracket(
+                0.45, 17_880, 8_046, 0.2106, 23_350, 30_470, 61_555, 68_675
+            ),
+        },
+    ),
+    "TY2026": EitcYear(
+        vintage="Tax year 2026 (Rev. Proc. 2025-32)",
+        source_url="https://www.irs.gov/pub/irs-drop/rp-25-32.pdf",
+        investment_income_limit=12_200,
+        brackets={
+            0: EitcBracket(
+                0.0765, 8_680, 664, 0.0765, 10_860, 18_140, 19_540, 26_820
+            ),
+            1: EitcBracket(
+                0.34, 13_020, 4_427, 0.1598, 23_890, 31_160, 51_593, 58_863
+            ),
+            2: EitcBracket(
+                0.40, 18_290, 7_316, 0.2106, 23_890, 31_160, 58_629, 65_899
+            ),
+            3: EitcBracket(
+                0.45, 18_290, 8_231, 0.2106, 23_890, 31_160, 62_974, 70_244
+            ),
+        },
+    ),
 }
 EITC_CHILDLESS_AGE_RANGE = (25, 64)
 
@@ -297,10 +364,6 @@ class ThresholdSet:
 _POVERTY_SOURCE = (
     "https://aspe.hhs.gov/topics/poverty-economic-mobility/poverty-guidelines"
 )
-_EITC_SOURCE = (
-    "https://www.irs.gov/credits-deductions/individuals/"
-    "earned-income-tax-credit"
-)
 
 THRESHOLD_SETS = (
     ThresholdSet(
@@ -332,16 +395,26 @@ THRESHOLD_SETS = (
         source_url=_POVERTY_SOURCE,
         last_verified=date(2026, 7, 13),
     ),
-    # Tax-year-2025 parameters serve returns filed during 2026; the
-    # tax-year-2026 table is needed from 2027-01-01.
+    # Tax year 2026 applies from 2026-12-09: by then the tax-year-2025
+    # filing season is long over and the next return a household files
+    # is for 2026. Load tax year 2027 once its revenue procedure is out.
     ThresholdSet(
         program="eitc",
         key="TY2025",
-        vintage=EITC_DATA_VINTAGE,
+        vintage=EITC_YEARS["TY2025"].vintage,
         effective_from=date(2026, 1, 1),
-        effective_through=date(2026, 12, 31),
-        source_url=_EITC_SOURCE,
-        last_verified=date(2026, 7, 13),
+        effective_through=date(2026, 12, 8),
+        source_url=EITC_YEARS["TY2025"].source_url,
+        last_verified=date(2026, 12, 9),
+    ),
+    ThresholdSet(
+        program="eitc",
+        key="TY2026",
+        vintage=EITC_YEARS["TY2026"].vintage,
+        effective_from=date(2026, 12, 9),
+        effective_through=date(2027, 12, 31),
+        source_url=EITC_YEARS["TY2026"].source_url,
+        last_verified=date(2026, 12, 9),
     ),
 )
 
@@ -360,6 +433,22 @@ def _check_snap_sets_match_years() -> None:
 
 
 _check_snap_sets_match_years()
+
+
+def _check_eitc_sets_match_years() -> None:
+    """Fail at import if an EITC window and its table drift apart."""
+    keys = {ts.key for ts in THRESHOLD_SETS if ts.program == "eitc"}
+    if keys != set(EITC_YEARS):
+        raise RuntimeError(
+            "EITC validity windows and EITC_YEARS disagree: "
+            f"windows={sorted(keys)}, tables={sorted(EITC_YEARS)}"
+        )
+    for ts in THRESHOLD_SETS:
+        if ts.program == "eitc" and ts.vintage != EITC_YEARS[ts.key].vintage:
+            raise RuntimeError(f"EITC {ts.key} vintage mismatch")
+
+
+_check_eitc_sets_match_years()
 
 
 def resolve(program: str, as_of: date) -> ThresholdSet | None:

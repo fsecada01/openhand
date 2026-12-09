@@ -79,7 +79,7 @@ Three guardrails keep the part that has to be right, right:
 | 🧒 **Medicaid/CHIP** (children) | National bands (200% floor / 255% median) | 2026 FPL |
 | 🤰 **Medicaid** (pregnancy) | National bands (138% floor / 200% common) | 2026 FPL |
 | ♿ **Medicare** (disability pathway) | 24-month SSDI rule, ALS/ESRD waivers, 65+ | Statutory |
-| 💵 **EITC** | All filing statuses, 0–3+ children | Tax year 2025 |
+| 💵 **EITC** | All filing statuses, 0–3+ children, with an estimated credit | Tax year 2026 (tax year 2025 before Dec 9, 2026) |
 
 When the data can't support an honest answer (AK/HI SNAP tables,
 exact per-state CHIP limits), OpenHand says **undetermined** and

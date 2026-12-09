@@ -1,5 +1,5 @@
 {
-  "_comment": "Hand-verified eval suite. Every engine change must keep these passing. Each case pins an 'as_of' date (ISO) selecting the threshold tables in force; existing cases are pinned to FY2026 dates. Keys under 'expected' map program id -> status; a program id under 'absent' must not appear in the results.",
+  "_comment": "Hand-verified eval suite. Every engine change must keep these passing. Each case pins an 'as_of' date (ISO) selecting the threshold tables in force; most cases are pinned to FY2026 dates. Keys under 'expected' map program id -> status; a program id under 'absent' must not appear in the results.",
   "cases": [
     {
       "name": "tx_single_parent_two_kids",
@@ -176,6 +176,23 @@
         "medicaid_adult": "likely_ineligible",
         "eitc": "likely_ineligible"
       }
+    },
+    {
+      "name": "oh_parent_two_kids_eitc_phase_in_ty2026",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 1400, "monthly_earned_income": 1400,
+        "num_children": 2, "filing_status": "head_of_household",
+        "adult_age": 34
+      },
+      "expected": {
+        "snap": "likely_eligible",
+        "medicaid_adult": "likely_eligible",
+        "medicaid_chip_children": "likely_eligible",
+        "eitc": "likely_eligible"
+      },
+      "absent": ["medicare_disability", "medicaid_pregnant"]
     },
     {
       "name": "oh_single_adult_date_outside_every_window",

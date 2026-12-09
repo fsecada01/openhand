@@ -104,14 +104,46 @@ def test_every_set_carries_provenance():
 
 
 def test_no_threshold_set_expires_within_45_days():
+    """A table in force today that ends soon needs its successor loaded.
+
+    Once the next table's window starts the day after this one ends,
+    the warning is satisfied.
+    """
     cutoff = date.today() + timedelta(days=EXPIRY_WARNING_DAYS)
     expiring = [
         f"{ts.program}/{ts.key} ends {ts.effective_through}"
         for ts in t.THRESHOLD_SETS
         if ts.effective_from <= date.today() <= ts.effective_through
         and ts.effective_through <= cutoff
+        and t.resolve(ts.program, ts.effective_through + timedelta(days=1))
+        is None
     ]
     assert not expiring, f"load the next table before: {expiring}"
+
+
+def test_eitc_table_selected_by_date():
+    # $12,000 of investment income is over the tax-year-2025 limit
+    # ($11,950) but under tax year 2026 ($12,200).
+    p = profile(
+        monthly_gross_income=1_000,
+        monthly_earned_income=1_000,
+        annual_investment_income=12_000,
+    )
+    old = by_program(evaluate(p, as_of=date(2026, 12, 8)))["eitc"]
+    new = by_program(evaluate(p, as_of=date(2026, 12, 9)))["eitc"]
+    assert old.status == Status.likely_ineligible
+    assert new.status == Status.likely_eligible
+    assert "Tax year 2025" in old.data_vintage
+    assert "Tax year 2026" in new.data_vintage
+    assert "rp-24-40" in old.source_url
+    assert "rp-25-32" in new.source_url
+
+
+def test_eitc_window_boundaries():
+    assert t.resolve("eitc", date(2026, 12, 8)).key == "TY2025"
+    assert t.resolve("eitc", date(2026, 12, 9)).key == "TY2026"
+    assert t.resolve("eitc", date(2027, 12, 31)).key == "TY2026"
+    assert t.resolve("eitc", date(2028, 1, 1)) is None
 
 
 @pytest.mark.parametrize("program", ["snap", "medicaid", "eitc"])
