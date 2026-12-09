@@ -28,6 +28,14 @@ ANTHROPIC_EXPLAIN_MODEL: str = config(
 
 DATABASE_URL: str = config("DATABASE_URL", default="sqlite:///./openhand.db")
 
+# The project's primary public address. The site is also served on
+# openhandnavigator.org and openhand.francissecada.com, but canonical
+# links, Open Graph tags and the footer always point here so search
+# engines and shared links treat the .tech domain as the real one.
+PUBLIC_BASE_URL: str = config(
+    "PUBLIC_BASE_URL", default="https://openhandnavigator.tech"
+).rstrip("/")
+
 # Optional: powers the "other resources to check" fallback search for
 # programs the federal screen didn't match well. Feature is simply
 # skipped (see app.services.resource_search) when unset.

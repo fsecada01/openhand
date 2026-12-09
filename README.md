@@ -8,6 +8,8 @@
 public benefit programs can help, alongside (never instead of) your
 local mutual aid community.*
 
+**Try it: [openhandnavigator.tech](https://openhandnavigator.tech)**
+
 [![CI](https://github.com/fsecada01/openhand/actions/workflows/ci.yml/badge.svg)](https://github.com/fsecada01/openhand/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.14](https://img.shields.io/badge/Python-3.14-blue.svg)](https://www.python.org/)

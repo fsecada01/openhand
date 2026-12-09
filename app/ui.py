@@ -1,10 +1,13 @@
 """JinjaX component catalog."""
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import jinja2
 import jinjax
 from jinjax.component import Component
+
+from app import config
 
 
 class _Utf8Catalog(jinjax.Catalog):
@@ -62,3 +65,10 @@ class _Utf8Catalog(jinjax.Catalog):
 # escaping is non-negotiable.
 catalog = _Utf8Catalog(jinja_env=jinja2.Environment(autoescape=True))
 catalog.add_folder(Path(__file__).resolve().parent / "components")
+
+# Every page's canonical link, Open Graph URL and footer link are
+# built from the primary public address (see config.PUBLIC_BASE_URL).
+catalog.jinja_env.globals.update(
+    public_base_url=config.PUBLIC_BASE_URL,
+    public_host=urlsplit(config.PUBLIC_BASE_URL).netloc,
+)
