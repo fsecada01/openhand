@@ -216,7 +216,7 @@ def test_cli_reports_the_window_and_says_what_it_counts(
 
     assert "(UTC): 7" in out  # 3 + 4; the 40-day-old row is outside
     assert "2026-12-10  3" in out
-    assert "checks, not people" in out
+    assert "reports, not people" in out
 
 
 def test_cli_says_when_counting_began_after_the_window_start(
@@ -246,3 +246,53 @@ def test_cli_does_not_create_a_missing_database(monkeypatch, tmp_path, capsys):
 
     assert "Database file not found" in capsys.readouterr().out
     assert not path.exists()
+
+
+def test_cli_shows_days_with_no_checks_as_zero(
+    monkeypatch, engine, today, capsys
+):
+    from app import db
+
+    monkeypatch.setattr(db, "engine", engine)
+    with engine.begin() as conn:
+        for offset, count in [(0, 3), (2, 4)]:
+            conn.execute(
+                text("INSERT INTO daily_check_count VALUES (:d, :c)"),
+                {"d": (TODAY - timedelta(days=offset)).isoformat(), "c": count},
+            )
+
+    check_count.main(["--days", "30"])
+    out = capsys.readouterr().out
+
+    assert "2026-12-08  4" in out
+    assert "2026-12-09  0" in out  # a quiet day, not missing data
+    assert "2026-12-10  3" in out
+
+
+def test_cli_tells_a_missing_table_from_no_checks(
+    monkeypatch, tmp_path, capsys
+):
+    """No table means the counter was never deployed here, which must
+    not read like 'nobody has used the site'."""
+    from app import db
+
+    eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE disabilitycondition (id INTEGER)"))
+    monkeypatch.setattr(db, "engine", eng)
+
+    check_count.main([])
+    out = capsys.readouterr().out
+
+    assert "No daily_check_count table" in out
+    assert "No checks counted yet" not in out
+
+
+@pytest.mark.parametrize("days", ["0", "-1", "3651", "99999999"])
+def test_cli_rejects_a_window_it_cannot_compute(monkeypatch, engine, days):
+    from app import db
+
+    monkeypatch.setattr(db, "engine", engine)
+    with pytest.raises(SystemExit) as exc:
+        check_count.main(["--days", days])
+    assert exc.value.code == 2

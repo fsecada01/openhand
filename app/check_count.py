@@ -6,10 +6,11 @@ many checks produced a report. No time of day, address, session or
 content, so it can't say who ran a check or what they wrote, and a
 single row can't be linked back to a person.
 
-A check is counted once, when its first report is produced. Follow-up
+A check is counted when its first report is produced. Follow-up
 questions that refresh that report, clarifying rounds and checks that
-end without a report are not counted. One person running two checks
-counts twice: this is a count of checks, not of people.
+end without a report are not counted. A form submitted twice produces
+two reports and counts twice, and one person running two checks counts
+twice: this is a count of reports, not of people.
 
     python -m app.check_count             # the last 30 days
     python -m app.check_count --days 7
@@ -28,6 +29,9 @@ from app.models import DailyCheckCount
 from app.privacy import log_failure
 
 logger = logging.getLogger(__name__)
+
+# Ten years. Past this a date subtraction can overflow.
+MAX_DAYS = 3650
 
 # One statement, so two checks finishing at the same moment can't lose
 # an increment. Valid on SQLite 3.24+ and PostgreSQL.
@@ -94,30 +98,39 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--days", type=int, default=30)
     args = parser.parse_args(argv)
-    if args.days < 1:
-        parser.error("--days must be at least 1")
+    if not 1 <= args.days <= MAX_DAYS:
+        parser.error(f"--days must be between 1 and {MAX_DAYS}")
 
     print(f"Database: {engine.url.render_as_string(hide_password=True)}")
     if _missing_sqlite_file(engine):
         print("Database file not found. Nothing to count.")
         return
+    if not inspect(engine).has_table(DailyCheckCount.__tablename__):
+        # Not the same as "no checks yet": nothing can be counted until
+        # the app has started once on a version that has the tally.
+        print(
+            f"No {DailyCheckCount.__tablename__} table in this database. "
+            "Has the app been started since the counter was deployed?"
+        )
+        return
 
-    rows = daily_counts(engine, args.days)
     started = first_day(engine)
     if started is None:
         print("No checks counted yet.")
         return
 
+    counts = dict(daily_counts(engine, args.days))
     since = today() - timedelta(days=args.days - 1)
-    print(
-        f"Checks run, {since} to {today()} (UTC): "
-        f"{sum(count for _, count in rows)}"
-    )
-    for day, count in rows:
-        print(f"  {day}  {count}")
+    print(f"Checks run, {since} to {today()} (UTC): {sum(counts.values())}")
+    # Every day from the first one counted, so a day with no checks
+    # shows as 0 and isn't mistaken for missing data.
+    day = max(since, started)
+    while day <= today():
+        print(f"  {day}  {counts.get(day, 0)}")
+        day += timedelta(days=1)
     if started > since:
         print(f"Counting began on {started}; earlier days were not counted.")
-    print("This counts checks, not people.")
+    print("This counts reports, not people.")
 
 
 if __name__ == "__main__":
