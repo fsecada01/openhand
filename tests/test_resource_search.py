@@ -105,9 +105,14 @@ def test_search_for_gaps_returns_empty_without_api_key(monkeypatch):
     assert resource_search.search_for_gaps(_profile(), []) == []
 
 
-def test_search_for_question_uses_the_persons_own_words(monkeypatch):
+def test_search_for_question_searches_the_need_not_the_words(monkeypatch):
     fake = FakeTavilyClient()
     monkeypatch.setattr(resource_search, "_get_client", lambda: fake)
+    monkeypatch.setattr(
+        resource_search.need_category,
+        "classify",
+        lambda q: resource_search.need_category.Need.employment,
+    )
 
     result = resource_search.search_for_question(
         "What about job searching/placement programs in NYC?", "NY"
@@ -115,9 +120,34 @@ def test_search_for_question_uses_the_persons_own_words(monkeypatch):
 
     assert result is not None
     assert result.program_name == "About your question"
-    assert "job searching/placement programs" in result.query
+    assert "job training and job placement" in result.query
     assert "NY" in result.query
+    assert "NYC" not in result.query
     assert fake.queries == [result.query]
+
+
+def test_search_for_question_skips_when_no_need_is_found(monkeypatch):
+    fake = FakeTavilyClient()
+    monkeypatch.setattr(resource_search, "_get_client", lambda: fake)
+    monkeypatch.setattr(
+        resource_search.need_category, "classify", lambda q: None
+    )
+
+    assert resource_search.search_for_question("thanks!", "NY") is None
+    assert fake.queries == []
+
+
+def test_search_for_question_skips_when_classification_fails(monkeypatch):
+    fake = FakeTavilyClient()
+    monkeypatch.setattr(resource_search, "_get_client", lambda: fake)
+
+    def boom(q):
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr(resource_search.need_category, "classify", boom)
+
+    assert resource_search.search_for_question("job help", "NY") is None
+    assert fake.queries == []
 
 
 def test_search_for_question_blank_text_skips_the_search(monkeypatch):
@@ -145,4 +175,9 @@ def test_search_for_question_returns_none_when_search_fails(monkeypatch):
             raise RuntimeError("boom")
 
     monkeypatch.setattr(resource_search, "_get_client", lambda: FailingClient())
+    monkeypatch.setattr(
+        resource_search.need_category,
+        "classify",
+        lambda q: resource_search.need_category.Need.employment,
+    )
     assert resource_search.search_for_question("job help", "NY") is None

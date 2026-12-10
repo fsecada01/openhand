@@ -64,6 +64,12 @@ claude-p prompt:
 
 # --- Misc ---
 
+# Old `screening` rows (before ticket #7) hold full profiles. Reports
+# how many; pass --apply to turn them into summaries and drop the table.
+# In production: docker compose exec openhand python -m app.legacy_screenings
+legacy-screenings *args:
+    uv run python -m app.legacy_screenings {{args}}
+
 # Wipes the local dev sqlite file (not the Docker volume).
 db-reset:
     rm -f openhand.db

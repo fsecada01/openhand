@@ -59,10 +59,6 @@ _check_public_base_url(PUBLIC_BASE_URL)
 # skipped (see app.services.resource_search) when unset.
 TAVILY_API_KEY: SecretStr = SecretStr(config("TAVILY_API_KEY", default=""))
 
-# Privacy-first: raw narratives are NOT persisted unless explicitly
-# enabled (e.g., for local debugging). Never enable in production.
-STORE_NARRATIVES: bool = config("STORE_NARRATIVES", default=False, cast=bool)
-
 RATE_LIMIT_SCREEN: str = config("RATE_LIMIT_SCREEN", default="10/minute")
 
 # Controls verbosity of app.* loggers (see app.logging_config). INFO

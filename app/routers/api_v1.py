@@ -20,7 +20,7 @@ from app.llm import intake
 from app.llm import supplemental as supplemental_mod
 from app.llm.client import LLMNotConfiguredError
 from app.logging_utils import request_id_var
-from app.models import Screening
+from app.privacy import log_failure, summarize
 from app.schemas import (
     Determination,
     Explanation,
@@ -63,7 +63,7 @@ async def screen(
         try:
             extraction = intake.extract(body.narrative)
         except (LLMNotConfiguredError, anthropic.AuthenticationError) as exc:
-            logger.exception("intake auth failure")
+            log_failure(logger, "intake auth failure")
             raise HTTPException(
                 status_code=503,
                 detail="Screening assistant is not configured "
@@ -75,7 +75,7 @@ async def screen(
                 detail="Upstream rate limit hit — retry shortly.",
             ) from exc
         except anthropic.APIError as exc:
-            logger.exception("intake failed")
+            log_failure(logger, "intake failed")
             raise HTTPException(
                 status_code=502,
                 detail="Screening assistant is unavailable — retry shortly.",
@@ -91,7 +91,7 @@ async def screen(
         try:
             supplemental = supplemental_mod.extract_supplemental(body.narrative)
         except Exception:
-            logger.exception("supplemental extraction failed")
+            log_failure(logger, "supplemental extraction failed")
             supplemental = None
 
         profile = extraction.to_profile(supplemental)
@@ -99,17 +99,7 @@ async def screen(
             session, body.narrative
         )
         determinations = evaluate(profile)
-        write_row(
-            Screening(
-                profile=profile.model_dump(mode="json"),
-                determinations=[
-                    d.model_dump(mode="json") for d in determinations
-                ],
-                engine_version=ENGINE_VERSION,
-                narrative=(body.narrative if config.STORE_NARRATIVES else None),
-            ),
-            session,
-        )
+        write_row(summarize(profile, determinations, ENGINE_VERSION), session)
         explanation = None
         if body.explain:
             # The engine already decided; a summary failure must never
@@ -117,7 +107,7 @@ async def screen(
             try:
                 explanation = explain_mod.explain(profile, determinations)
             except Exception:
-                logger.exception("explanation failed")
+                log_failure(logger, "explanation failed")
 
         resource_searches: list[ResourceSearch] = []
         if body.search_resources:
@@ -126,7 +116,7 @@ async def screen(
                     profile, determinations
                 )
             except Exception:
-                logger.exception("resource search failed")
+                log_failure(logger, "resource search failed")
 
         return ScreenResponse(
             complete=True,

@@ -14,8 +14,14 @@ if a given search fails — this is supplementary, never allowed to cost
 the user their results.
 
 `search_for_question` is a separate, narrower entry point for phase-2
-feedback rounds: one extra search built from the person's own written
-follow-up, rather than the fixed per-program queries above.
+feedback rounds: one extra search for the kind of help the person's
+written follow-up asks about, rather than the fixed per-program
+queries above.
+
+What reaches Tavily: program names, the state, and the fixed wording
+in this module and in `app.llm.need_category.NEED_LABELS`. A follow-up
+question is first classified into a closed set of needs, and only that
+need's fixed label is searched. Never the person's own words.
 """
 
 import logging
@@ -24,7 +30,9 @@ from functools import lru_cache
 from tavily import TavilyClient
 
 from app import config
+from app.llm import need_category
 from app.logging_utils import log_api_call
+from app.privacy import log_failure
 from app.schemas import Determination, HouseholdProfile, ResourceLink, Status
 from app.schemas import ResourceSearch as ResourceSearchResult
 
@@ -124,9 +132,11 @@ def search_for_question(
     `search_for_gaps` only ever re-runs its fixed per-program queries,
     so a literal question typed into the post-report feedback box
     (e.g. "what about job placement programs?") was previously
-    dropped on the floor — the regenerated report re-ran the same
-    canned searches regardless of what the person actually asked.
-    This runs one extra search using their own words instead.
+    dropped on the floor. This runs one extra search for the kind of
+    help the question asks about. The question itself never leaves
+    for Tavily: Claude classifies it into one `need_category.Need`,
+    and the search uses that need's fixed label and the state. If the
+    classification fails or finds no need, no search runs.
     """
     question = question.strip()
     if not question:
@@ -135,11 +145,15 @@ def search_for_question(
         client = _get_client()
     except TavilyNotConfiguredError:
         return None
+    try:
+        need = need_category.classify(question)
+    except Exception:
+        log_failure(logger, "need classification failed; skipping search")
+        return None
+    if need is None:
+        return None
 
-    query = (
-        f"{question} — public benefits, social services, or assistance "
-        f"programs in {state}"
-    )
+    query = _need_query(need, state)
     try:
         with log_api_call(logger, "tavily.search", program="phase2_question"):
             response = client.search(
@@ -162,6 +176,13 @@ def search_for_question(
         return None
     return ResourceSearchResult(
         program_name="About your question", query=query, results=results
+    )
+
+
+def _need_query(need: need_category.Need, state: str) -> str:
+    return (
+        f"{need_category.NEED_LABELS[need]}: public benefits, social "
+        f"services, or assistance programs in {state}"
     )
 
 

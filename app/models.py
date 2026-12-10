@@ -1,13 +1,12 @@
 """Persistence models.
 
-Privacy-first: only the structured household profile and the engine's
-determinations are stored — never names, contact info, payment handles,
-or (by default) the raw narrative text.
+Privacy-first: a screening saves only a `ScreeningSummary` (see
+`app.privacy`), never the story, the household profile, names,
+contact details or health information.
 """
 
-from datetime import datetime
+from datetime import date
 
-from sqlalchemy import func
 from sqlalchemy_mixins.activerecord import ActiveRecordMixin
 from sqlmodel import JSON, Column, Field, SQLModel
 
@@ -29,16 +28,19 @@ class DisabilityCondition(SQLModel, table=True):
     ssa_reference: str = Field(default="")
 
 
-class Screening(SQLModel, ActiveRecordMixin, table=True):
-    """One anonymous screening run: profile in, determinations out."""
+class ScreeningSummary(SQLModel, ActiveRecordMixin, table=True):
+    """The only record a screening leaves behind (see `app.privacy`).
+
+    No story, reasons text, ages, exact amounts or health facts: the
+    day (not the time), the engine version, the coarse household facts
+    that `HouseholdProfile`'s `persist` flags allow, and the outcome of
+    each screen whose result says nothing about health.
+    """
+
+    __tablename__ = "screening_summary"
 
     id: int | None = Field(default=None, primary_key=True)
-    profile: dict = Field(sa_column=Column(JSON))
-    determinations: list = Field(sa_column=Column(JSON))
+    created_on: date
     engine_version: str = Field(default="")
-    # Only populated when config.STORE_NARRATIVES is True (debug only).
-    narrative: str | None = Field(default=None)
-    created_at: datetime | None = Field(
-        default=None,
-        sa_column_kwargs={"server_default": func.now()},
-    )
+    facts: dict = Field(sa_column=Column(JSON))
+    outcomes: dict = Field(sa_column=Column(JSON))

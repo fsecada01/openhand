@@ -11,6 +11,12 @@ import logging
 from app import config
 from app.logging_utils import RequestIdFilter
 
+# Client libraries that log request or response bodies at DEBUG (the
+# Anthropic SDK logs the full request, story included). Held at
+# WARNING whatever LOG_LEVEL says, so debugging the app never writes a
+# person's words to the logs.
+QUIET_LOGGERS = ("anthropic", "httpx", "httpcore", "tavily", "urllib3")
+
 
 def configure_logging() -> None:
     handler = logging.StreamHandler()
@@ -23,3 +29,5 @@ def configure_logging() -> None:
     root = logging.getLogger()
     root.setLevel(config.LOG_LEVEL)
     root.handlers = [handler]
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)

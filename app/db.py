@@ -19,7 +19,7 @@ def init_db() -> None:
     from app import models  # noqa: F401  (register tables)
 
     SQLModel.metadata.create_all(engine)
-    models.Screening.set_session(Session(engine))
+    models.ScreeningSummary.set_session(Session(engine))
     _seed_disability_conditions()
 
 
