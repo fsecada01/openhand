@@ -44,3 +44,23 @@ def test_apply_drops_only_the_screening_tables(tmp_path):
 def test_no_legacy_tables_is_a_no_op(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'new.db'}")
     assert legacy_screenings.drop_legacy_tables(engine) == {}
+
+
+def test_apply_says_so_when_there_is_nothing_to_delete(
+    monkeypatch, tmp_path, capsys
+):
+    from app import db
+
+    monkeypatch.setattr(
+        db, "engine", create_engine(f"sqlite:///{tmp_path}/x.db")
+    )
+    legacy_screenings.main(["--apply"])
+    assert "Nothing deleted" in capsys.readouterr().out
+
+
+def test_only_legacy_tables_can_be_named(tmp_path):
+    import pytest
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'x.db'}")
+    with pytest.raises(ValueError):
+        legacy_screenings._quoted(engine, "disabilitycondition")

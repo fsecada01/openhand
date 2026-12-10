@@ -114,10 +114,25 @@ def _stub_llm(monkeypatch, router):
     )
 
 
+@pytest.fixture
+def tmp_engine(monkeypatch, tmp_path):
+    """A fresh database for the test, so it never reads or writes the
+    developer's openhand.db."""
+    from sqlalchemy import create_engine
+
+    from app import db
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'test.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    monkeypatch.setattr(db, "engine", engine)
+    return engine
+
+
 @pytest.mark.parametrize("path", ["/api/v1/screen", "/screen"])
-def test_a_screening_writes_nothing_to_any_table(monkeypatch, path):
+def test_a_screening_writes_nothing_to_any_table(monkeypatch, tmp_engine, path):
     """End to end with the LLM passes stubbed: every table, same rows."""
-    from app.db import engine
     from app.main import app
     from app.routers import api_v1
     from app.routers import screen as screen_router
@@ -125,7 +140,7 @@ def test_a_screening_writes_nothing_to_any_table(monkeypatch, path):
     _stub_llm(monkeypatch, api_v1 if path.startswith("/api") else screen_router)
 
     with TestClient(app) as client:
-        before = _row_counts(engine)
+        before = _row_counts(tmp_engine)
         if path.startswith("/api"):
             resp = client.post(path, json={"narrative": STORY})
             assert resp.json()["complete"] is True
@@ -134,19 +149,28 @@ def test_a_screening_writes_nothing_to_any_table(monkeypatch, path):
                 path,
                 data={"narrative": STORY, "round_num": 2, "confirmed": "1"},
             )
-        after = _row_counts(engine)
+        after = _row_counts(tmp_engine)
 
     assert resp.status_code == 200
+    assert before["disabilitycondition"] > 0, "expected the seeded database"
     assert "SNAP" in resp.text
     assert after == before
 
 
-def test_no_model_stores_screenings():
+# Tables of seeded reference data, never anything from a screening.
+REFERENCE_TABLES = {"disabilitycondition"}
+
+
+def test_only_reference_tables_exist():
     from sqlmodel import SQLModel
 
     import app.models  # noqa: F401  (register tables)
 
-    assert set(SQLModel.metadata.tables) == {"disabilitycondition"}
+    extra = set(SQLModel.metadata.tables) - REFERENCE_TABLES
+    assert not extra, (
+        f"New tables {sorted(extra)}: a screening must not be saved. If "
+        "this is seeded reference data, add it to REFERENCE_TABLES."
+    )
 
 
 # --- #6: Tavily only ever sees program names, a fixed need, the state
@@ -221,9 +245,125 @@ def test_log_failure_withholds_the_exception_message(caplog):
     assert "sclerosis" not in caplog.text
 
 
-def test_client_libraries_never_log_at_debug():
+def test_log_failure_withholds_messages_down_the_cause_chain(caplog):
+    logger = logging.getLogger("test.privacy")
+    # Kept in variables: the logged stack shows source lines, and the
+    # point is that the messages themselves never appear.
+    inner_message = STORY[:40]
+    outer_message = STORY[40:80]
+    try:
+        try:
+            raise KeyError(inner_message)
+        except KeyError as inner:
+            raise RuntimeError(outer_message) from inner
+    except RuntimeError:
+        with caplog.at_level(logging.ERROR):
+            privacy.log_failure(logger, "intake failed")
+
+    assert "RuntimeError (message withheld)" in caplog.text
+    assert "KeyError (message withheld)" in caplog.text
+    assert "caused by" in caplog.text
+    assert "Jane" not in caplog.text
+    assert "jane.doe" not in caplog.text
+    assert "867" not in caplog.text
+
+
+@pytest.fixture
+def restore_logging():
+    names = ("", *__import__("app.logging_config").logging_config.QUIET_LOGGERS)
+    saved = {
+        name: (
+            logging.getLogger(name).level,
+            logging.getLogger(name).handlers[:],
+        )
+        for name in names
+    }
+    yield
+    for name, (level, handlers) in saved.items():
+        logging.getLogger(name).setLevel(level)
+        logging.getLogger(name).handlers = handlers
+
+
+def test_client_libraries_stay_quiet_even_at_debug(
+    monkeypatch, restore_logging
+):
+    from app import config
     from app.logging_config import QUIET_LOGGERS, configure_logging
 
+    monkeypatch.setattr(config, "LOG_LEVEL", "DEBUG")
     configure_logging()
+
+    assert logging.getLogger().level == logging.DEBUG
     for name in QUIET_LOGGERS:
-        assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING
+        assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
+
+
+def test_unhandled_route_errors_are_logged_without_their_message(caplog):
+    from fastapi import APIRouter
+
+    from app.main import app
+
+    router = APIRouter()
+
+    @router.get("/_test_boom")
+    def boom():
+        raise ValueError(f"input_value='{STORY}'")
+
+    app.include_router(router)
+    try:
+        with caplog.at_level(logging.ERROR):
+            with TestClient(app, raise_server_exceptions=False) as client:
+                resp = client.get("/_test_boom")
+    finally:
+        app.router.routes = [
+            r
+            for r in app.router.routes
+            if getattr(r, "path", "") != "/_test_boom"
+        ]
+
+    assert resp.status_code == 500
+    assert "unhandled error on /_test_boom" in caplog.text
+    assert "Jane" not in caplog.text
+    assert "sclerosis" not in caplog.text
+
+
+# --- The need classifier
+
+
+def test_every_need_has_a_fixed_label():
+    assert set(need_category.NEED_LABELS) == set(need_category.Need)
+
+
+def test_classifier_raises_on_a_truncated_answer(monkeypatch):
+    class Response:
+        parsed_output = None
+        stop_reason = "max_tokens"
+
+    class Messages:
+        def parse(self, **kwargs):
+            return Response()
+
+    class Client:
+        messages = Messages()
+
+    monkeypatch.setattr(need_category, "get_client", lambda: Client())
+    with pytest.raises(
+        need_category.NeedClassificationError, match="max_tokens"
+    ):
+        need_category.classify("help with rent")
+
+
+def test_question_search_is_quiet_without_an_anthropic_key(monkeypatch, caplog):
+    from app.llm.client import LLMNotConfiguredError
+
+    monkeypatch.setattr(
+        resource_search, "_get_client", lambda: RecordingTavily()
+    )
+
+    def not_configured(q):
+        raise LLMNotConfiguredError("no key")
+
+    monkeypatch.setattr(need_category, "classify", not_configured)
+    with caplog.at_level(logging.ERROR):
+        assert resource_search.search_for_question("rent help", "OH") is None
+    assert "need classification failed" not in caplog.text

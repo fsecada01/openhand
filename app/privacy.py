@@ -26,10 +26,24 @@ def log_failure(logger: logging.Logger, message: str) -> None:
     if exc is None:
         logger.error(message)
         return
-    stack = "".join(traceback.format_tb(exc.__traceback__))
-    logger.error(
-        "%s: %s (message withheld)\n%s",
-        message,
-        type(exc).__name__,
-        stack.rstrip(),
-    )
+    logger.error("%s: %s", message, describe_exception(exc))
+
+
+def describe_exception(exc: BaseException) -> str:
+    """Each exception in the cause/context chain, type and stack only.
+
+    The chain is where the useful detail lives for wrapped errors (an
+    API error over a socket failure, say); its messages are dropped
+    like the top one's, since any of them could quote user input.
+    """
+    parts: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        stack = "".join(traceback.format_tb(current.__traceback__))
+        parts.append(
+            f"{type(current).__name__} (message withheld)\n{stack.rstrip()}"
+        )
+        current = current.__cause__ or current.__context__
+    return "\n-- caused by --\n".join(parts)

@@ -110,8 +110,14 @@ cp .env.example .env    # add your ANTHROPIC_API_KEY
 docker compose up --build   # → http://127.0.0.1:8000
 ```
 
-The sqlite database persists in the `openhand_data` named volume, not
-inside the container. A container is considered up once `/healthz`
+The sqlite database lives in the `openhand_data` named volume, not
+inside the container. It holds only reference data: a screening writes
+nothing to it. Databases from before PR 74 also hold an old
+`screening` table with full household profiles, health facts
+included. Delete it once with
+`docker compose exec openhand python -m app.legacy_screenings --apply`
+(run it without `--apply` first to see what it holds; the delete
+can't be undone). A container is considered up once `/healthz`
 returns `200`.
 
 CI builds and pushes `fsecada01/openhand:latest` (+ `:<git-sha>`) to
@@ -155,7 +161,7 @@ app/
 ├── llm/          🤖 intake extraction + explanation passes
 ├── components/   🧩 JinjaX UI components (daisyUI + HTMX)
 ├── routers/      🌐 web flow + /api/v1
-└── models.py     🗄️ privacy-first persistence (no PII, no narratives)
+└── models.py     🗄️ reference data only; no user data is stored
 tests/
 ├── eval_households.json   🔒 hand-verified eval gate
 └── test_*.py
@@ -185,7 +191,8 @@ or privacy concern? See [SECURITY.md](SECURITY.md).
 ## 🗺️ Roadmap
 
 - [x] **Phase 1 (now)** — conversational intake, deterministic
-  screening (6 programs), plain-language results, eval gate
+  screening (six screens across four federal programs), plain-language
+  results, eval gate
 - [x] Cloud deployment (public POC), live at
   [openhandnavigator.tech](https://openhandnavigator.tech)
 - [ ] **Phase 2** — in-app feedback → LLM ticket extraction →

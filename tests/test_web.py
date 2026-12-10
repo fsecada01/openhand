@@ -988,7 +988,18 @@ def test_page_titles_render_an_em_dash_not_an_entity():
     assert "&amp;mdash;" not in text
 
 
-@pytest.mark.parametrize("url", ["openhandnavigator.tech", "", "ftp://x.tech"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "openhandnavigator.tech",
+        "",
+        "ftp://x.tech",
+        "https://openhandnavigator.tech/?utm=1",
+        "https://openhandnavigator.tech/#top",
+        "https://user:pass@openhandnavigator.tech",
+        "https://openhandnavigator.tech/app",
+    ],
+)
 def test_public_base_url_must_be_absolute_http(url):
     with pytest.raises(ValueError):
         config._check_public_base_url(url)
@@ -997,6 +1008,6 @@ def test_public_base_url_must_be_absolute_http(url):
 def test_about_page_says_what_is_kept_and_what_leaves():
     with TestClient(app) as client:
         text = client.get("/about").text
-    assert "OpenHand keeps nothing from your check" in text
+    assert "server keeps nothing from your check" in text
     assert "within 30 days" in text
     assert "never your words" in text

@@ -29,6 +29,7 @@ class Need(StrEnum):
     child_care = "child_care"
     cash_assistance = "cash_assistance"
     employment = "employment"
+    unemployment = "unemployment"
     education = "education"
     transportation = "transportation"
     legal_aid = "legal_aid"
@@ -46,6 +47,7 @@ NEED_LABELS: dict[Need, str] = {
     Need.child_care: "child care assistance",
     Need.cash_assistance: "cash assistance",
     Need.employment: "job training and job placement",
+    Need.unemployment: "unemployment benefits",
     Need.education: "education and adult learning",
     Need.transportation: "transportation assistance",
     Need.legal_aid: "free legal aid",
@@ -59,6 +61,10 @@ Classify a person's follow-up question by the one kind of help it asks
 for. Pick the closest category. If it asks for no particular kind of
 help, or none of the categories fits, return null.
 """
+
+
+class NeedClassificationError(RuntimeError):
+    """The model answered without a usable classification."""
 
 
 class NeedClassification(BaseModel):
@@ -78,9 +84,16 @@ def classify(question: str) -> Need | None:
     ):
         response = client.messages.parse(
             model=config.ANTHROPIC_EXPLAIN_MODEL,
-            max_tokens=256,
+            max_tokens=512,
             system=SYSTEM,
             messages=[{"role": "user", "content": question}],
             output_format=NeedClassification,
         )
-    return response.parsed_output.need
+    parsed = response.parsed_output
+    if parsed is None:
+        # Truncated or invalid structured output: a broken call, not
+        # "no need found", so say so instead of returning None.
+        raise NeedClassificationError(
+            f"no parsed output (stop_reason={response.stop_reason})"
+        )
+    return parsed.need

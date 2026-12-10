@@ -31,6 +31,7 @@ from tavily import TavilyClient
 
 from app import config
 from app.llm import need_category
+from app.llm.client import LLMNotConfiguredError
 from app.logging_utils import log_api_call
 from app.privacy import log_failure
 from app.schemas import Determination, HouseholdProfile, ResourceLink, Status
@@ -147,6 +148,10 @@ def search_for_question(
         return None
     try:
         need = need_category.classify(question)
+    except LLMNotConfiguredError:
+        # A config gap, not a model failure; the intake would have
+        # failed first, so there's nothing new to log here.
+        return None
     except Exception:
         log_failure(logger, "need classification failed; skipping search")
         return None

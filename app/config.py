@@ -30,8 +30,9 @@ ANTHROPIC_EXPLAIN_MODEL: str = config(
 
 DATABASE_URL: str = config("DATABASE_URL", default="sqlite:///./openhand.db")
 
-# The project's primary public address. openhandnavigator.org and
-# openhand.francissecada.com redirect here (see compose.deploy.yml),
+# The project's primary public address. openhandnavigator.org,
+# www.openhandnavigator.tech and openhand.francissecada.com redirect
+# here (see compose.deploy.yml),
 # and canonical links, Open Graph tags and the footer always point
 # here, so search engines and shared links treat the .tech domain as
 # the real one.
@@ -45,9 +46,18 @@ def _check_public_base_url(url: str) -> str:
     no scheme, every canonical link would be relative and the footer
     link would have no text."""
     parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+        or parts.username
+        or parts.password
+    ):
         raise ValueError(
-            f"PUBLIC_BASE_URL must be an absolute http(s) URL, got {url!r}"
+            "PUBLIC_BASE_URL must be a bare http(s) origin like "
+            f"https://example.org, got {url!r}"
         )
     return url
 

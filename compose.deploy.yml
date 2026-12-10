@@ -21,15 +21,17 @@ services:
       SERVICE_NAME: openhand
       # openhandnavigator.tech is the primary public address: the app
       # is served there, and its canonical links, Open Graph tags and
-      # footer point there. The .org and francissecada.com hostnames
-      # keep their own router and certificate but only answer with a
-      # permanent redirect to the same path on .tech, so the product
-      # is served from one primary address.
+      # footer point there. The .org, www.tech and francissecada.com
+      # hostnames keep their own router and certificate but only
+      # answer with a permanent redirect to the same path on the
+      # apex .tech, so the product is served from one address.
+      # (Traefik matches redirectregex against the full URL it
+      # rebuilds as scheme://host/path, so the regex includes them.)
       # ($$ is compose's escape for a literal $ in the replacement.
       # SERVICE_TAGS is split on commas, so the redirect router lists
       # only to-tech: a second middleware after a comma would become
       # a separate, meaningless tag.)
-      SERVICE_TAGS: "traefik.enable=true,traefik.http.routers.openhand.rule=Host(`openhand.francissecada.com`) || Host(`openhandnavigator.org`) || Host(`www.openhandnavigator.org`),traefik.http.routers.openhand.entrypoints=websecure,traefik.http.routers.openhand.tls.certresolver=letsencrypt,traefik.http.routers.openhand.middlewares=to-tech,traefik.http.middlewares.to-tech.redirectregex.regex=^https?://[^/]+/(.*),traefik.http.middlewares.to-tech.redirectregex.replacement=https://openhandnavigator.tech/$${1},traefik.http.middlewares.to-tech.redirectregex.permanent=true,traefik.http.routers.openhand.service=openhand,traefik.http.routers.openhand-tech.rule=Host(`openhandnavigator.tech`) || Host(`www.openhandnavigator.tech`),traefik.http.routers.openhand-tech.entrypoints=websecure,traefik.http.routers.openhand-tech.tls.certresolver=letsencrypt,traefik.http.routers.openhand-tech.middlewares=secureHeaders@file,traefik.http.routers.openhand-tech.service=openhand,traefik.http.services.openhand.loadbalancer.server.url=http://192.168.1.62:8010"
+      SERVICE_TAGS: "traefik.enable=true,traefik.http.routers.openhand.rule=Host(`openhand.francissecada.com`) || Host(`openhandnavigator.org`) || Host(`www.openhandnavigator.org`) || Host(`www.openhandnavigator.tech`),traefik.http.routers.openhand.entrypoints=websecure,traefik.http.routers.openhand.tls.certresolver=letsencrypt,traefik.http.routers.openhand.middlewares=to-tech,traefik.http.middlewares.to-tech.redirectregex.regex=^https?://[^/]+/(.*),traefik.http.middlewares.to-tech.redirectregex.replacement=https://openhandnavigator.tech/$${1},traefik.http.middlewares.to-tech.redirectregex.permanent=true,traefik.http.routers.openhand.service=openhand,traefik.http.routers.openhand-tech.rule=Host(`openhandnavigator.tech`),traefik.http.routers.openhand-tech.entrypoints=websecure,traefik.http.routers.openhand-tech.tls.certresolver=letsencrypt,traefik.http.routers.openhand-tech.middlewares=secureHeaders@file,traefik.http.routers.openhand-tech.service=openhand,traefik.http.services.openhand.loadbalancer.server.url=http://192.168.1.62:8010"
       DATABASE_URL: sqlite:////app/data/openhand.db
       SQL_DIALECT: sqlite
     volumes:

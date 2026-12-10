@@ -236,8 +236,9 @@ async def screen(
             # back with the form (e.g. a report generated before
             # profiles were carried forward): the legacy full
             # re-extraction of the accumulated narrative. `addition`
-            # still drives one extra, targeted resource search so a
-            # literal follow-up question gets an actual answer.
+            # still drives one extra resource search, for the kind of
+            # help it asks about (never its words; see
+            # resource_search.search_for_question).
             return _render_results(
                 combined,
                 extraction,
