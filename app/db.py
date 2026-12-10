@@ -1,11 +1,15 @@
 """Database engine / session plumbing."""
 
+import logging
 from collections.abc import Iterator
 
 from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app import config
+from app.privacy import log_failure
+
+logger = logging.getLogger(__name__)
 
 connect_args = (
     {"check_same_thread": False}
@@ -23,11 +27,19 @@ if config.DATABASE_URL.startswith("sqlite"):
         # so two checks finishing together can't lose an increment to
         # "database is locked". Two writers still wait on each other's
         # lock, but for milliseconds — well inside SQLite's busy timeout
-        # (5s, pysqlite's default) — and the write runs off the event
-        # loop (see the routers).
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.close()
+        # (5s, pysqlite's default) — and the tally write runs after the
+        # response (see the routers).
+        #
+        # An optimization, not a requirement: on a read-only or
+        # non-writable database directory the pragma can fail, and a
+        # failed connect would take every query — even read-only ones —
+        # down with it. Warn once per failure and carry on without WAL.
+        try:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.close()
+        except Exception:
+            log_failure(logger, "WAL pragma failed; continuing in default mode")
 
 
 def init_db() -> None:

@@ -5,12 +5,11 @@ import uuid
 from typing import Annotated
 
 import anthropic
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
-from starlette.concurrency import run_in_threadpool
 
 from app import check_count, config
 from app.db import get_session
@@ -56,6 +55,7 @@ class ScreenResponse(BaseModel):
 async def screen(
     request: Request,
     body: ScreenRequest,
+    background: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
 ):
     token = request_id_var.set(uuid.uuid4().hex[:8])
@@ -117,9 +117,11 @@ async def screen(
             except Exception:
                 log_failure(logger, "resource search failed")
 
-        # Off the event loop: the tally write is synchronous SQLite, and
-        # a contended lock must never stall this worker's other requests.
-        await run_in_threadpool(check_count.record_check)
+        # After the response: the tally write is synchronous SQLite, so
+        # it runs in a thread once the report is sent, and can never
+        # delay the caller's results or hold a second pool connection
+        # in front of this request's own session.
+        background.add_task(check_count.record_check)
         return ScreenResponse(
             complete=True,
             profile=profile,
