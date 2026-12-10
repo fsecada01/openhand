@@ -1,9 +1,12 @@
 """Web-layer smoke tests (no LLM calls — engine-only endpoints)."""
 
 import re
+from urllib.parse import urlsplit
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app import config
 from app.main import app
 
 
@@ -946,16 +949,65 @@ def test_screen_phase_two_new_fact_regenerates_report(monkeypatch):
 
 
 def test_pages_point_canonical_and_og_at_tech_domain():
+    base = config.PUBLIC_BASE_URL
     with TestClient(app) as client:
         for path in ("/", "/about", "/mission"):
             resp = client.get(path)
             assert resp.status_code == 200
-            url = f"https://openhandnavigator.tech{path}"
+            url = f"{base}{path}"
             assert f'<link rel="canonical" href="{url}">' in resp.text
             assert f'<meta property="og:url" content="{url}">' in resp.text
 
 
 def test_footer_links_to_tech_domain():
+    base = config.PUBLIC_BASE_URL
+    host = urlsplit(base).netloc
     with TestClient(app) as client:
         resp = client.get("/")
-    assert 'href="https://openhandnavigator.tech/"' in resp.text
+    # Match the footer anchor itself: the canonical <link> on "/" has
+    # the same href, so an href-only check would pass without it.
+    assert f'<a href="{base}/" class="link">{host}</a>' in resp.text
+
+
+def test_each_page_has_its_own_description():
+    with TestClient(app) as client:
+        descriptions = {
+            path: re.search(
+                r'<meta name="description" content="([^"]+)">',
+                client.get(path).text,
+            ).group(1)
+            for path in ("/", "/about", "/mission")
+        }
+    assert len(set(descriptions.values())) == 3
+
+
+def test_page_titles_render_an_em_dash_not_an_entity():
+    with TestClient(app) as client:
+        text = client.get("/about").text
+    assert '<meta property="og:title" content="About — OpenHand">' in text
+    assert "&amp;mdash;" not in text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "openhandnavigator.tech",
+        "",
+        "ftp://x.tech",
+        "https://openhandnavigator.tech/?utm=1",
+        "https://openhandnavigator.tech/#top",
+        "https://user:pass@openhandnavigator.tech",
+        "https://openhandnavigator.tech/app",
+    ],
+)
+def test_public_base_url_must_be_absolute_http(url):
+    with pytest.raises(ValueError):
+        config._check_public_base_url(url)
+
+
+def test_about_page_says_what_is_kept_and_what_leaves():
+    with TestClient(app) as client:
+        text = client.get("/about").text
+    assert "server keeps nothing from your check" in text
+    assert "within 30 days" in text
+    assert "never your words" in text

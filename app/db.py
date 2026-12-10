@@ -15,11 +15,10 @@ engine = create_engine(config.DATABASE_URL, connect_args=connect_args)
 
 
 def init_db() -> None:
-    """Create tables, bind the ActiveRecord session, seed reference data."""
+    """Create tables and seed reference data."""
     from app import models  # noqa: F401  (register tables)
 
     SQLModel.metadata.create_all(engine)
-    models.Screening.set_session(Session(engine))
     _seed_disability_conditions()
 
 

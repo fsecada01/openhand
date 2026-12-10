@@ -10,18 +10,17 @@ from fastapi.responses import HTMLResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
-from sqlmodel_crud_utils import write_row
 
 from app import config
 from app.db import get_session
-from app.engine import ENGINE_VERSION, evaluate
+from app.engine import evaluate
 from app.llm import explain as explain_mod
 from app.llm import intake
 from app.llm import supplemental as supplemental_mod
 from app.llm.client import LLMNotConfiguredError
 from app.llm.intake import ASK_PROMPTS
 from app.logging_utils import request_id_var
-from app.models import Screening
+from app.privacy import log_failure
 from app.schemas import Explanation, HouseholdProfile, IntakeExtraction
 from app.services import disability_lookup, resource_search
 from app.ui import catalog
@@ -107,7 +106,7 @@ def _extract_or_alert(
     try:
         return intake.extract(narrative, round_num=round_num), None
     except (LLMNotConfiguredError, anthropic.AuthenticationError):
-        logger.exception("intake auth failure")
+        log_failure(logger, "intake auth failure")
         return None, _error_alert(
             "This site isn't connected to its screening assistant "
             "yet (missing or invalid API key). The site owner needs "
@@ -124,7 +123,7 @@ def _extract_or_alert(
             "again in a moment."
         )
     except Exception:
-        logger.exception("intake failed")
+        log_failure(logger, "intake failed")
         return None, _error_alert(
             "Something went wrong reading your message. Nothing you "
             "typed was stored — please try again, and if it keeps "
@@ -237,8 +236,9 @@ async def screen(
             # back with the form (e.g. a report generated before
             # profiles were carried forward): the legacy full
             # re-extraction of the accumulated narrative. `addition`
-            # still drives one extra, targeted resource search so a
-            # literal follow-up question gets an actual answer.
+            # still drives one extra resource search, for the kind of
+            # help it asks about (never its words; see
+            # resource_search.search_for_question).
             return _render_results(
                 combined,
                 extraction,
@@ -346,7 +346,7 @@ def _phase2_refresh(
         try:
             supplemental = supplemental_mod.extract_supplemental(addition)
         except Exception:
-            logger.exception("supplemental extraction failed")
+            log_failure(logger, "supplemental extraction failed")
             supplemental = None
         try:
             merged = carried.updated_with(extraction, supplemental)
@@ -355,7 +355,7 @@ def _phase2_refresh(
             # validation) must not cost the person their
             # conversation — keep the carried profile and still
             # answer the question.
-            logger.exception("profile overlay failed; keeping carried")
+            log_failure(logger, "profile overlay failed; keeping carried")
             merged = carried.model_copy()
 
     # The diagnosis scan is deterministic and cheap — always rerun it
@@ -373,7 +373,7 @@ def _phase2_refresh(
                     question, carried.state
                 )
             except Exception:
-                logger.exception("question-driven resource search failed")
+                log_failure(logger, "question-driven resource search failed")
         return HTMLResponse(
             catalog.render(
                 "QuestionUpdate",
@@ -389,7 +389,6 @@ def _phase2_refresh(
     return _render_report(
         merged,
         combined,
-        session,
         round_num=round_num,
         offer_feedback=offer_feedback,
         question=question,
@@ -417,7 +416,7 @@ def _render_results(
     try:
         supplemental = supplemental_mod.extract_supplemental(combined)
     except Exception:
-        logger.exception("supplemental extraction failed")
+        log_failure(logger, "supplemental extraction failed")
         supplemental = None
 
     profile = extraction.to_profile(supplemental)
@@ -427,7 +426,6 @@ def _render_results(
     return _render_report(
         profile,
         combined,
-        session,
         round_num=round_num,
         offer_feedback=offer_feedback,
         question=question,
@@ -437,7 +435,6 @@ def _render_results(
 def _render_report(
     profile: HouseholdProfile,
     combined: str,
-    session: Session,
     round_num: int,
     offer_feedback: bool,
     question: str | None = None,
@@ -453,22 +450,12 @@ def _render_report(
     """
     determinations = evaluate(profile)
 
-    write_row(
-        Screening(
-            profile=profile.model_dump(mode="json"),
-            determinations=[d.model_dump(mode="json") for d in determinations],
-            engine_version=ENGINE_VERSION,
-            narrative=combined if config.STORE_NARRATIVES else None,
-        ),
-        session,
-    )
-
     # The engine already decided; a summary failure must never cost
     # the user their results.
     try:
         explanation = explain_mod.explain(profile, determinations)
     except Exception:
-        logger.exception("explanation failed")
+        log_failure(logger, "explanation failed")
         explanation = EXPLANATION_FALLBACK
 
     try:
@@ -476,7 +463,7 @@ def _render_report(
             profile, determinations
         )
     except Exception:
-        logger.exception("resource search failed")
+        log_failure(logger, "resource search failed")
         resource_searches = []
 
     if question:
@@ -485,7 +472,7 @@ def _render_report(
                 question, profile.state
             )
         except Exception:
-            logger.exception("question-driven resource search failed")
+            log_failure(logger, "question-driven resource search failed")
             question_search = None
         if question_search:
             resource_searches = [question_search] + resource_searches

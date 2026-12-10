@@ -4,6 +4,8 @@ Secrets stay in `.env` (see `.env.example`). ANTHROPIC_API_KEY is
 wrapped in a SecretStr so it never leaks into logs or repr output.
 """
 
+from urllib.parse import urlsplit
+
 from decouple import config
 from pydantic import SecretStr
 
@@ -28,22 +30,44 @@ ANTHROPIC_EXPLAIN_MODEL: str = config(
 
 DATABASE_URL: str = config("DATABASE_URL", default="sqlite:///./openhand.db")
 
-# The project's primary public address. The site is also served on
-# openhandnavigator.org and openhand.francissecada.com, but canonical
-# links, Open Graph tags and the footer always point here so search
-# engines and shared links treat the .tech domain as the real one.
+# The project's primary public address. openhandnavigator.org,
+# www.openhandnavigator.tech and openhand.francissecada.com redirect
+# here (see compose.deploy.yml),
+# and canonical links, Open Graph tags and the footer always point
+# here, so search engines and shared links treat the .tech domain as
+# the real one.
 PUBLIC_BASE_URL: str = config(
     "PUBLIC_BASE_URL", default="https://openhandnavigator.tech"
 ).rstrip("/")
+
+
+def _check_public_base_url(url: str) -> str:
+    """Fail at startup on a value like `openhandnavigator.tech`: with
+    no scheme, every canonical link would be relative and the footer
+    link would have no text."""
+    parts = urlsplit(url)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+        or parts.username
+        or parts.password
+    ):
+        raise ValueError(
+            "PUBLIC_BASE_URL must be a bare http(s) origin like "
+            f"https://example.org, got {url!r}"
+        )
+    return url
+
+
+_check_public_base_url(PUBLIC_BASE_URL)
 
 # Optional: powers the "other resources to check" fallback search for
 # programs the federal screen didn't match well. Feature is simply
 # skipped (see app.services.resource_search) when unset.
 TAVILY_API_KEY: SecretStr = SecretStr(config("TAVILY_API_KEY", default=""))
-
-# Privacy-first: raw narratives are NOT persisted unless explicitly
-# enabled (e.g., for local debugging). Never enable in production.
-STORE_NARRATIVES: bool = config("STORE_NARRATIVES", default=False, cast=bool)
 
 RATE_LIMIT_SCREEN: str = config("RATE_LIMIT_SCREEN", default="10/minute")
 

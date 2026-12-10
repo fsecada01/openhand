@@ -110,8 +110,14 @@ cp .env.example .env    # add your ANTHROPIC_API_KEY
 docker compose up --build   # → http://127.0.0.1:8000
 ```
 
-The sqlite database persists in the `openhand_data` named volume, not
-inside the container. A container is considered up once `/healthz`
+The sqlite database lives in the `openhand_data` named volume, not
+inside the container. It holds only reference data: a screening writes
+nothing to it. Databases from before PR 74 also hold an old
+`screening` table with full household profiles, health facts
+included. Delete it once with
+`docker compose exec openhand python -m app.legacy_screenings --apply`
+(run it without `--apply` first to see what it holds; the delete
+can't be undone). A container is considered up once `/healthz`
 returns `200`.
 
 CI builds and pushes `fsecada01/openhand:latest` (+ `:<git-sha>`) to
@@ -155,7 +161,7 @@ app/
 ├── llm/          🤖 intake extraction + explanation passes
 ├── components/   🧩 JinjaX UI components (daisyUI + HTMX)
 ├── routers/      🌐 web flow + /api/v1
-└── models.py     🗄️ privacy-first persistence (no PII, no narratives)
+└── models.py     🗄️ reference data only; no user data is stored
 tests/
 ├── eval_households.json   🔒 hand-verified eval gate
 └── test_*.py
@@ -185,8 +191,10 @@ or privacy concern? See [SECURITY.md](SECURITY.md).
 ## 🗺️ Roadmap
 
 - [x] **Phase 1 (now)** — conversational intake, deterministic
-  screening (6 programs), plain-language results, eval gate
-- [ ] Cloud deployment (public POC)
+  screening (six screens across four federal programs), plain-language
+  results, eval gate
+- [x] Cloud deployment (public POC), live at
+  [openhandnavigator.tech](https://openhandnavigator.tech)
 - [ ] **Phase 2** — in-app feedback → LLM ticket extraction →
   auto-filed GitHub issues; state-level rule variation; more programs
 - [ ] Rules-engine backends: evaluate PolicyEngine US / OpenFisca-US
@@ -199,10 +207,17 @@ or privacy concern? See [SECURITY.md](SECURITY.md).
 
 This population is a known target for scams, so the bar is high:
 
-- **No PII, ever.** No names, handles, addresses, or payment info
-  are collected or stored.
-- **Narratives are not persisted** (`STORE_NARRATIVES=false`) — only
-  the structured profile and determinations, anonymously.
+- **No accounts and no names.** OpenHand never asks who you are.
+- **Nothing is kept.** A screening writes nothing to the database: no
+  story, household facts, health facts, results, or record that a
+  screening happened. A test checks every table before and after a
+  screening through both the web form and the API.
+- **What leaves the server.** The story goes to Anthropic's Claude to
+  read it; Anthropic says it deletes API inputs and outputs within 30
+  days. The web-search provider (Tavily) gets only program names, the
+  state, and a fixed category of help, never your words.
+- **Logs** record which step failed, never the error text or anything
+  you typed.
 - **Screening estimates, not decisions.** Only the agency that runs
   each program can determine eligibility. OpenHand is not legal,
   financial, or benefits advice.

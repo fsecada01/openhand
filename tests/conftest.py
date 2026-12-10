@@ -2,7 +2,8 @@ import os
 
 import pytest
 
-# sqlmodel_crud_utils resolves its SQL dialect at import time.
+# sqlmodel_crud_utils resolves its SQL dialect at import time (kept
+# for future backend records; nothing imports it today).
 os.environ.setdefault("SQL_DIALECT", "sqlite")
 
 

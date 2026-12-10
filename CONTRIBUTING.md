@@ -71,7 +71,11 @@ never position benefits as replacing mutual aid.
 - No PII in code, tests, fixtures, issues, or eval households —
   invented households only.
 - Never add logging of narratives or extracted profiles.
-- `STORE_NARRATIVES` stays `false` by default.
+- A screening writes nothing to the database. Don't add a table or
+  write that keeps anything from one; `tests/test_privacy.py` fails if
+  you do.
+- Log exceptions with `app.privacy.log_failure`, not
+  `logger.exception`, so error messages can't echo what someone typed.
 
 ## Pull requests
 
