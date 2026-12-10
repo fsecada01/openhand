@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 from app import check_count, config
 from app.db import get_session
@@ -315,7 +316,9 @@ async def screen(
         # The first report is the one thing counted as a check: it is
         # reached once per check, after the report rendered. Phase-2
         # refreshes and the fallback above re-render an existing one.
-        check_count.record_check()
+        # Off the event loop: the tally write is synchronous SQLite, and
+        # a contended lock must never stall this worker's other requests.
+        await run_in_threadpool(check_count.record_check)
         return response
     finally:
         request_id_var.reset(token)

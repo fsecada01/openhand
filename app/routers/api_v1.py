@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 from app import check_count, config
 from app.db import get_session
@@ -116,7 +117,9 @@ async def screen(
             except Exception:
                 log_failure(logger, "resource search failed")
 
-        check_count.record_check()
+        # Off the event loop: the tally write is synchronous SQLite, and
+        # a contended lock must never stall this worker's other requests.
+        await run_in_threadpool(check_count.record_check)
         return ScreenResponse(
             complete=True,
             profile=profile,

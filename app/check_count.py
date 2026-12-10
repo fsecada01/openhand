@@ -86,7 +86,11 @@ def first_day(engine: Engine) -> date | None:
     if not inspect(engine).has_table(DailyCheckCount.__tablename__):
         return None
     with Session(engine) as session:
-        return session.exec(select(func.min(DailyCheckCount.day))).one()
+        # The cast matters: a bare `func.min` has no type, so SQLite
+        # would hand back the stored ISO string instead of a `date`.
+        return session.exec(
+            select(func.min(DailyCheckCount.day).cast(Date))
+        ).one()
 
 
 def _missing_sqlite_file(engine: Engine) -> bool:

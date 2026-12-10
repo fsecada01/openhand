@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 
+from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app import config
@@ -12,6 +13,21 @@ connect_args = (
     else {}
 )
 engine = create_engine(config.DATABASE_URL, connect_args=connect_args)
+
+if config.DATABASE_URL.startswith("sqlite"):
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_wal(dbapi_connection, _connection_record):
+        # Write-ahead logging: a reader (like a screening request's own
+        # open session) never blocks the tally write in app.check_count,
+        # so two checks finishing together can't lose an increment to
+        # "database is locked". Two writers still wait on each other's
+        # lock, but for milliseconds — well inside SQLite's busy timeout
+        # (5s, pysqlite's default) — and the write runs off the event
+        # loop (see the routers).
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
 
 
 def init_db() -> None:
