@@ -1,21 +1,20 @@
 """What a screening leaves behind, and what reaches the search provider.
 
-Tickets #6 and #7: no story, health fact, age or exact amount is saved,
-and no word the person typed reaches Tavily.
+Tickets #6 and #7: a screening saves nothing at all, and no word the
+person typed reaches Tavily.
 """
 
-import json
 import logging
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session, select
+from sqlalchemy import inspect, text
 
 from app import privacy
 from app.llm import need_category
-from app.models import ScreeningSummary
 from app.schemas import (
     Determination,
+    Explanation,
     HouseholdProfile,
     IntakeExtraction,
     Status,
@@ -30,8 +29,8 @@ STORY = (
     "spend $412 a month on medication."
 )
 
-# Values from STORY or the profile below that must never be saved.
-NEVER_SAVED = [
+# Identifying values from STORY that must never reach the search service.
+PERSONAL_VALUES = [
     "Jane",
     "Doe",
     "jane.doe",
@@ -41,14 +40,6 @@ NEVER_SAVED = [
     "Elm",
     "Springfield",
     "sclerosis",
-    "pregnan",
-    "ssdi",
-    "412",
-    "2345",
-    "1750",
-    "medicaid_pregnant",
-    "medicare_disability",
-    "reason",
 ]
 
 
@@ -71,120 +62,23 @@ def _sensitive_profile() -> HouseholdProfile:
     )
 
 
-# --- #7: every profile field is flagged, and only flagged facts persist
+# --- #7: a screening writes nothing to the database
 
 
-def test_every_profile_field_has_a_persist_flag():
-    unflagged = [
-        name
-        for name in HouseholdProfile.model_fields
-        if privacy.persist_flag(name) not in {"keep", "band", "drop"}
-    ]
-    assert unflagged == [], (
-        "Give these HouseholdProfile fields a persist flag "
-        "(KEEP, BAND or DROP in app.schemas): " + ", ".join(unflagged)
-    )
+def _row_counts(engine) -> dict[str, int]:
+    with engine.connect() as conn:
+        return {
+            table: conn.execute(
+                text(f'SELECT COUNT(*) FROM "{table}"')
+            ).scalar_one()
+            for table in inspect(engine).get_table_names()
+        }
 
 
-def test_every_band_field_has_a_banding_rule():
-    band_fields = {
-        name
-        for name in HouseholdProfile.model_fields
-        if privacy.persist_flag(name) == "band"
-    }
-    assert band_fields == set(privacy.BANDS)
-
-
-@pytest.mark.parametrize(
-    "field",
-    [
-        "is_pregnant",
-        "has_disability",
-        "has_elderly_or_disabled",
-        "receives_ssdi",
-        "months_on_ssdi",
-        "has_als_or_esrd",
-        "disability_diagnosis_match",
-        "monthly_medical_expenses",
-        "adult_age",
-        "monthly_earned_income",
-        "liquid_assets",
-        "monthly_housing_cost",
-    ],
-)
-def test_health_facts_ages_and_amounts_are_dropped(field):
-    assert privacy.persist_flag(field) == "drop"
-
-
-def test_household_facts_keep_only_coarse_values():
-    facts = privacy.household_facts(_sensitive_profile())
-
-    assert facts == {
-        "state": "OH",
-        "household_size": "2",
-        "monthly_gross_income": "2000-2999",
-        "num_children": "0",
-        "filing_status": "single",
-        "is_veteran": False,
-        "is_self_employed": False,
-        "business_structure": None,
-    }
-
-
-@pytest.mark.parametrize(
-    ("income", "band"),
-    [
-        (0, "0"),
-        (1, "0-999"),
-        (999.99, "0-999"),
-        (1000, "1000-1999"),
-        (4999, "4000-4999"),
-        (5000, "5000+"),
-        (250000, "5000+"),
-    ],
-)
-def test_income_is_saved_only_as_a_range(income, band):
-    profile = HouseholdProfile(
-        state="OH", household_size=1, monthly_gross_income=income
-    )
-    assert privacy.household_facts(profile)["monthly_gross_income"] == band
-
-
-def test_large_households_are_capped():
-    profile = HouseholdProfile(
-        state="WY", household_size=14, num_children=9, monthly_gross_income=1
-    )
-    facts = privacy.household_facts(profile)
-    assert facts["household_size"] == "6+"
-    assert facts["num_children"] == "3+"
-
-
-def test_health_gated_screens_are_not_saved():
-    determinations = [
-        Determination(
-            program=program,
-            program_name=program,
-            status=Status.likely_eligible,
-            reasons=["because Jane is pregnant"],
-            apply_url="https://example.com",
-            data_vintage="2026",
-            source_url="https://example.com",
-        )
-        for program in ("snap", "medicaid_pregnant", "medicare_disability")
-    ]
-    summary = privacy.summarize(_sensitive_profile(), determinations, "x")
-    assert summary.outcomes == {"snap": "likely_eligible"}
-
-
-def test_a_screening_saves_nothing_sensitive(monkeypatch):
-    """End to end through /api/v1/screen with the LLM passes stubbed."""
-    from app.db import engine
-    from app.main import app
-    from app.routers import api_v1
-
+def _stub_llm(monkeypatch, router):
     profile = _sensitive_profile()
     monkeypatch.setattr(
-        api_v1.intake,
+        router.intake,
         "extract",
         lambda n, **_: IntakeExtraction(
             state=profile.state,
@@ -199,7 +93,7 @@ def test_a_screening_saves_nothing_sensitive(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        api_v1.supplemental_mod,
+        router.supplemental_mod,
         "extract_supplemental",
         lambda n: SupplementalFacts(
             has_disability=True,
@@ -208,27 +102,51 @@ def test_a_screening_saves_nothing_sensitive(monkeypatch):
             liquid_assets=640,
         ),
     )
+    monkeypatch.setattr(
+        router.explain_mod,
+        "explain",
+        lambda profile, determinations: Explanation(
+            intro="intro", sections=[], closing=""
+        ),
+    )
+    monkeypatch.setattr(
+        router.resource_search, "search_for_gaps", lambda p, d: []
+    )
+
+
+@pytest.mark.parametrize("path", ["/api/v1/screen", "/screen"])
+def test_a_screening_writes_nothing_to_any_table(monkeypatch, path):
+    """End to end with the LLM passes stubbed: every table, same rows."""
+    from app.db import engine
+    from app.main import app
+    from app.routers import api_v1
+    from app.routers import screen as screen_router
+
+    _stub_llm(monkeypatch, api_v1 if path.startswith("/api") else screen_router)
 
     with TestClient(app) as client:
-        resp = client.post("/api/v1/screen", json={"narrative": STORY})
-    assert resp.status_code == 200
-    assert resp.json()["complete"] is True
+        before = _row_counts(engine)
+        if path.startswith("/api"):
+            resp = client.post(path, json={"narrative": STORY})
+            assert resp.json()["complete"] is True
+        else:
+            resp = client.post(
+                path,
+                data={"narrative": STORY, "round_num": 2, "confirmed": "1"},
+            )
+        after = _row_counts(engine)
 
-    with Session(engine) as session:
-        row = session.exec(
-            select(ScreeningSummary).order_by(ScreeningSummary.id.desc())
-        ).first()
-    assert row is not None
-    saved = json.dumps(row.model_dump(mode="json")).lower()
-    leaked = [value for value in NEVER_SAVED if value.lower() in saved]
-    assert leaked == []
-    assert set(row.model_dump()) == {
-        "id",
-        "created_on",
-        "engine_version",
-        "facts",
-        "outcomes",
-    }
+    assert resp.status_code == 200
+    assert "SNAP" in resp.text
+    assert after == before
+
+
+def test_no_model_stores_screenings():
+    from sqlmodel import SQLModel
+
+    import app.models  # noqa: F401  (register tables)
+
+    assert set(SQLModel.metadata.tables) == {"disabilitycondition"}
 
 
 # --- #6: Tavily only ever sees program names, a fixed need, the state
@@ -283,7 +201,7 @@ def test_every_tavily_query_comes_from_fixed_wording(monkeypatch):
     allowed = _allowed_queries(profile.state, ["SNAP"])
     assert [q for q in fake.queries if q not in allowed] == []
     for query in fake.queries:
-        for value in NEVER_SAVED[:9]:
+        for value in PERSONAL_VALUES:
             assert value.lower() not in query.lower()
 
 

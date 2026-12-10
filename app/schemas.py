@@ -32,90 +32,47 @@ class BusinessStructure(StrEnum):
     other = "other"
 
 
-# How much of each `HouseholdProfile` field a saved screening may keep
-# (`app.privacy.summarize`). Every field must carry one: a test fails on
-# an unflagged field, so a new fact can't be saved without a decision.
-#   KEEP: saved as is. Only coarse, non-health household facts.
-#   BAND: saved only as a range, never the exact value.
-#   DROP: never saved. Health facts, ages, exact amounts, the diagnosis.
-KEEP = {"persist": "keep"}
-BAND = {"persist": "band"}
-DROP = {"persist": "drop"}
-
-
 class HouseholdProfile(BaseModel):
     """Validated input to the deterministic eligibility engine."""
 
-    state: str = Field(min_length=2, max_length=2, json_schema_extra=KEEP)
-    household_size: int = Field(ge=1, le=20, json_schema_extra=BAND)
-    monthly_gross_income: float = Field(ge=0, json_schema_extra=BAND)
-    monthly_earned_income: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    num_children: int = Field(default=0, ge=0, json_schema_extra=BAND)
-    filing_status: FilingStatus = Field(
-        default=FilingStatus.single, json_schema_extra=KEEP
-    )
-    has_elderly_or_disabled: bool = Field(default=False, json_schema_extra=DROP)
-    is_pregnant: bool = Field(default=False, json_schema_extra=DROP)
-    adult_age: int | None = Field(
-        default=None, ge=0, le=130, json_schema_extra=DROP
-    )
-    annual_investment_income: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    receives_ssdi: bool = Field(default=False, json_schema_extra=DROP)
-    months_on_ssdi: int | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    has_als_or_esrd: bool = Field(default=False, json_schema_extra=DROP)
+    state: str = Field(min_length=2, max_length=2)
+    household_size: int = Field(ge=1, le=20)
+    monthly_gross_income: float = Field(ge=0)
+    monthly_earned_income: float | None = Field(default=None, ge=0)
+    num_children: int = Field(default=0, ge=0)
+    filing_status: FilingStatus = FilingStatus.single
+    has_elderly_or_disabled: bool = False
+    is_pregnant: bool = False
+    adult_age: int | None = Field(default=None, ge=0, le=130)
+    annual_investment_income: float | None = Field(default=None, ge=0)
+    receives_ssdi: bool = False
+    months_on_ssdi: int | None = Field(default=None, ge=0)
+    has_als_or_esrd: bool = False
     # Populated by app.services.disability_lookup at the router layer
     # — a deterministic SQLite keyword scan of the raw narrative, not
     # an LLM-extracted field (IntakeFacts is already right at Claude's
     # structured-output schema complexity limit). Never a decision,
     # only context for the Medicare-pathway wording.
-    disability_diagnosis_match: str | None = Field(
-        default=None, max_length=200, json_schema_extra=DROP
-    )
+    disability_diagnosis_match: str | None = Field(default=None, max_length=200)
 
     # --- Supplemental facts (app.llm.supplemental.SupplementalFacts) ---
     # All optional, extracted in a second LLM pass so IntakeFacts stays
     # under Claude's structured-output schema complexity limit. Never
     # gate the clarifying-question loop — they only sharpen results
     # when volunteered.
-    monthly_housing_cost: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    monthly_utility_cost: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    liquid_assets: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    has_disability: bool = Field(default=False, json_schema_extra=DROP)
-    is_veteran: bool = Field(default=False, json_schema_extra=KEEP)
-    monthly_dependent_care_cost: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    monthly_medical_expenses: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    is_self_employed: bool = Field(default=False, json_schema_extra=KEEP)
-    business_structure: BusinessStructure | None = Field(
-        default=None, json_schema_extra=KEEP
-    )
-    monthly_gross_receipts: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    monthly_business_expenses: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    monthly_w2_wages_from_business: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
-    monthly_k1_distributions: float | None = Field(
-        default=None, ge=0, json_schema_extra=DROP
-    )
+    monthly_housing_cost: float | None = Field(default=None, ge=0)
+    monthly_utility_cost: float | None = Field(default=None, ge=0)
+    liquid_assets: float | None = Field(default=None, ge=0)
+    has_disability: bool = False
+    is_veteran: bool = False
+    monthly_dependent_care_cost: float | None = Field(default=None, ge=0)
+    monthly_medical_expenses: float | None = Field(default=None, ge=0)
+    is_self_employed: bool = False
+    business_structure: BusinessStructure | None = None
+    monthly_gross_receipts: float | None = Field(default=None, ge=0)
+    monthly_business_expenses: float | None = Field(default=None, ge=0)
+    monthly_w2_wages_from_business: float | None = Field(default=None, ge=0)
+    monthly_k1_distributions: float | None = Field(default=None, ge=0)
 
     @property
     def earned(self) -> float:

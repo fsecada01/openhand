@@ -201,13 +201,10 @@ or privacy concern? See [SECURITY.md](SECURITY.md).
 This population is a known target for scams, so the bar is high:
 
 - **No accounts and no names.** OpenHand never asks who you are.
-- **Your story is never saved.** Each screening keeps only a coarse,
-  anonymous summary: the day, the state, ranges for household size
-  and income, a few non-health facts (veteran, self-employed, filing
-  status), and the outcome of the screens that say nothing about
-  health. No ages, exact amounts, health facts, diagnoses, or reasons
-  text. Each profile field's `persist` flag decides this
-  (`app/privacy.py`), and a test fails on any field without one.
+- **Nothing is kept.** A screening writes nothing to the database: no
+  story, household facts, health facts, results, or record that a
+  screening happened. A test checks every table before and after a
+  screening through both the web form and the API.
 - **What leaves the server.** The story goes to Anthropic's Claude to
   read it; Anthropic says it deletes API inputs and outputs within 30
   days. The web-search provider (Tavily) gets only program names, the

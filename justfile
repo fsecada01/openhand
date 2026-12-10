@@ -64,8 +64,8 @@ claude-p prompt:
 
 # --- Misc ---
 
-# Old `screening` rows (before ticket #7) hold full profiles. Reports
-# how many; pass --apply to turn them into summaries and drop the table.
+# Old `screening` rows (before PR 74) hold full profiles. Reports how
+# many; pass --apply to delete the table. Can't be undone.
 # In production: docker compose exec openhand python -m app.legacy_screenings
 legacy-screenings *args:
     uv run python -m app.legacy_screenings {{args}}

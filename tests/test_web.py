@@ -994,19 +994,9 @@ def test_public_base_url_must_be_absolute_http(url):
         config._check_public_base_url(url)
 
 
-def test_pages_do_not_claim_nothing_is_stored():
-    """Each screening saves a coarse summary (app.privacy.summarize),
-    so no page may promise that nothing is stored at all."""
-    with TestClient(app) as client:
-        for path in ("/", "/about", "/mission"):
-            text = client.get(path).text.lower()
-            assert "nothing you type is stored" not in text, path
-
-
 def test_about_page_says_what_is_kept_and_what_leaves():
     with TestClient(app) as client:
         text = client.get("/about").text
-    assert "your story is never saved" in text
-    assert "anonymous tally" in text
+    assert "OpenHand keeps nothing from your check" in text
     assert "within 30 days" in text
     assert "never your words" in text

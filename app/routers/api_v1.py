@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
-from sqlmodel_crud_utils import write_row
 
 from app import config
 from app.db import get_session
@@ -20,7 +19,7 @@ from app.llm import intake
 from app.llm import supplemental as supplemental_mod
 from app.llm.client import LLMNotConfiguredError
 from app.logging_utils import request_id_var
-from app.privacy import log_failure, summarize
+from app.privacy import log_failure
 from app.schemas import (
     Determination,
     Explanation,
@@ -99,7 +98,6 @@ async def screen(
             session, body.narrative
         )
         determinations = evaluate(profile)
-        write_row(summarize(profile, determinations, ENGINE_VERSION), session)
         explanation = None
         if body.explain:
             # The engine already decided; a summary failure must never

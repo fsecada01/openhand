@@ -10,18 +10,17 @@ from fastapi.responses import HTMLResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
-from sqlmodel_crud_utils import write_row
 
 from app import config
 from app.db import get_session
-from app.engine import ENGINE_VERSION, evaluate
+from app.engine import evaluate
 from app.llm import explain as explain_mod
 from app.llm import intake
 from app.llm import supplemental as supplemental_mod
 from app.llm.client import LLMNotConfiguredError
 from app.llm.intake import ASK_PROMPTS
 from app.logging_utils import request_id_var
-from app.privacy import log_failure, summarize
+from app.privacy import log_failure
 from app.schemas import Explanation, HouseholdProfile, IntakeExtraction
 from app.services import disability_lookup, resource_search
 from app.ui import catalog
@@ -389,7 +388,6 @@ def _phase2_refresh(
     return _render_report(
         merged,
         combined,
-        session,
         round_num=round_num,
         offer_feedback=offer_feedback,
         question=question,
@@ -427,7 +425,6 @@ def _render_results(
     return _render_report(
         profile,
         combined,
-        session,
         round_num=round_num,
         offer_feedback=offer_feedback,
         question=question,
@@ -437,7 +434,6 @@ def _render_results(
 def _render_report(
     profile: HouseholdProfile,
     combined: str,
-    session: Session,
     round_num: int,
     offer_feedback: bool,
     question: str | None = None,
@@ -452,8 +448,6 @@ def _render_report(
     narrative.
     """
     determinations = evaluate(profile)
-
-    write_row(summarize(profile, determinations, ENGINE_VERSION), session)
 
     # The engine already decided; a summary failure must never cost
     # the user their results.
