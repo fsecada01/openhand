@@ -20,3 +20,31 @@ def _reset_rate_limiters():
     screen.limiter.reset()
     api_v1.limiter.reset()
     yield
+
+
+@pytest.fixture
+def tmp_engine(monkeypatch, tmp_path):
+    """A fresh database for the test, so it never reads or writes the
+    developer's openhand.db."""
+    from sqlalchemy import create_engine
+
+    from app import db
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'test.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    monkeypatch.setattr(db, "engine", engine)
+    return engine
+
+
+@pytest.fixture(autouse=True)
+def _keep_tests_out_of_the_real_tally(request, monkeypatch):
+    """Posting a check adds one to the day's count. Unless a test has
+    pointed the app at a temporary database (`tmp_engine`), turn that
+    off so the suite never bumps the developer's own openhand.db."""
+    if "tmp_engine" in request.fixturenames:
+        return
+    from app import check_count
+
+    monkeypatch.setattr(check_count, "record_check", lambda engine=None: None)

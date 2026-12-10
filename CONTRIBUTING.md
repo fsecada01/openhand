@@ -71,9 +71,11 @@ never position benefits as replacing mutual aid.
 - No PII in code, tests, fixtures, issues, or eval households —
   invented households only.
 - Never add logging of narratives or extracted profiles.
-- A screening writes nothing to the database. Don't add a table or
-  write that keeps anything from one; `tests/test_privacy.py` fails if
-  you do.
+- A screening writes nothing to the database except one added to the
+  day's check count (`app.check_count`: a day and a number, no
+  address, time or content). Don't add a table or write that keeps
+  anything else from one; `tests/test_privacy.py` and
+  `tests/test_check_count.py` fail if you do.
 - Log exceptions with `app.privacy.log_failure`, not
   `logger.exception`, so error messages can't echo what someone typed.
 

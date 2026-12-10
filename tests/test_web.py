@@ -1009,5 +1009,6 @@ def test_about_page_says_what_is_kept_and_what_leaves():
     with TestClient(app) as client:
         text = client.get("/about").text
     assert "server keeps nothing from your check" in text
+    assert "how many checks are run each day" in text
     assert "within 30 days" in text
     assert "never your words" in text

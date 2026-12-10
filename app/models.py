@@ -1,10 +1,27 @@
 """Persistence models.
 
-Reference data only. A screening writes nothing to the database: no
-story, profile, results or record that a screening happened.
+Reference data, plus one tally. A screening saves no story, profile,
+results or record of who ran it. All it leaves behind is one added to
+that day's count (see `DailyCheckCount`).
 """
 
+from datetime import date
+
 from sqlmodel import Field, SQLModel
+
+
+class DailyCheckCount(SQLModel, table=True):
+    """How many checks were run on a day (UTC). A number, nothing else.
+
+    No time of day, no address, no session, no content, and nothing that
+    links a count to a person. `app.check_count` is the only writer;
+    `tests/test_check_count.py` pins these two columns.
+    """
+
+    __tablename__ = "daily_check_count"
+
+    day: date = Field(primary_key=True)
+    count: int = Field(default=0)
 
 
 class DisabilityCondition(SQLModel, table=True):

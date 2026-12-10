@@ -111,8 +111,13 @@ docker compose up --build   # → http://127.0.0.1:8000
 ```
 
 The sqlite database lives in the `openhand_data` named volume, not
-inside the container. It holds only reference data: a screening writes
-nothing to it. Databases from before PR 74 also hold an old
+inside the container. It holds reference data and one number per day
+(how many checks were run); a screening writes nothing else to it.
+To see the count, run
+`docker compose exec openhand python -m app.check_count` (or
+`just check-count` locally; `--days 7` changes the window). It counts
+checks that produced a report, not people, and only from the day it
+was first deployed. Databases from before PR 74 also hold an old
 `screening` table with full household profiles, health facts
 included. Delete it once with
 `docker compose exec openhand python -m app.legacy_screenings --apply`

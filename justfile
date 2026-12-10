@@ -64,6 +64,12 @@ claude-p prompt:
 
 # --- Misc ---
 
+# How many checks were run in the last 30 days (--days N to change).
+# Counts checks that produced a report, not people.
+# In production: docker compose exec openhand python -m app.check_count
+check-count *args:
+    uv run python -m app.check_count {{args}}
+
 # Old `screening` rows (before PR 74) hold full profiles. Reports how
 # many; pass --apply to delete the table. Can't be undone.
 # In production: docker compose exec openhand python -m app.legacy_screenings

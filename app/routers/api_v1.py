@@ -11,7 +11,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
 
-from app import config
+from app import check_count, config
 from app.db import get_session
 from app.engine import ENGINE_VERSION, evaluate
 from app.llm import explain as explain_mod
@@ -116,6 +116,7 @@ async def screen(
             except Exception:
                 log_failure(logger, "resource search failed")
 
+        check_count.record_check()
         return ScreenResponse(
             complete=True,
             profile=profile,
