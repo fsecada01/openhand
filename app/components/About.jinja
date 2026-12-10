@@ -1,7 +1,7 @@
 <Layout
   path="/about"
   title="About — OpenHand"
-  description="How OpenHand works: a rules engine decides what you may qualify for and a language model only explains it. No accounts, no names, and what is saved."
+  description="How OpenHand works: a rules engine decides what you may qualify for and a language model only explains it. No accounts, no names, and your story is never saved."
 >
   <article class="space-y-10">
     <div>
@@ -75,21 +75,31 @@
       </h2>
       <p class="text-base opacity-75 mt-3 max-w-xl">
         OpenHand isn't trying to find out who you are &mdash; just
-        what you need. There are no user accounts, so there's nothing
-        tied to you to look up or lose. In normal operation, the only
-        thing saved is a structured record of the situation you
-        described (household size, income, what you're facing) and
-        what you qualified for &mdash; never your name, address, or
-        payment details. That record lives in a plain database we run
-        ourselves, not a third-party cloud data warehouse. If it were
-        wiped tomorrow, nothing about your access to OpenHand would
-        change, because there's no account to lose.
+        what you need. There are no user accounts and no names, and your
+        story is never saved. After each check, OpenHand keeps only an
+        anonymous tally: the day, your state, a range for your
+        household size and income, your tax filing status, whether
+        anyone is a veteran or self-employed, and how the SNAP,
+        Medicaid, CHIP and EITC checks came out. It never keeps your
+        age, exact dollar amounts, or anything about your health,
+        pregnancy or disability, including how the pregnancy and
+        Medicare disability checks came out. The tally lives in a
+        plain database we run ourselves.
       </p>
       <p class="text-base opacity-75 mt-3 max-w-xl">
-        To understand your situation and turn the results into plain
-        language, OpenHand sends what you type to Anthropic's Claude
-        models. Claude reads and explains &mdash; it never decides
-        what you qualify for; that's the rules engine's job.
+        To read your story and explain the results, OpenHand sends
+        what you type to Anthropic's Claude models. Anthropic says it
+        deletes these within 30 days, unless a message is flagged for
+        breaking its usage rules. Claude reads and explains &mdash; it
+        never decides what you qualify for; that's the rules engine's
+        job.
+      </p>
+      <p class="text-base opacity-75 mt-3 max-w-xl">
+        When OpenHand searches the web for other help near you, the
+        search service gets only a program name, your state, or a
+        general kind of help like &ldquo;child care
+        assistance&rdquo; &mdash; never your words. Error logs record
+        which step failed, never what you typed.
       </p>
     </div>
 

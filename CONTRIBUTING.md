@@ -71,7 +71,11 @@ never position benefits as replacing mutual aid.
 - No PII in code, tests, fixtures, issues, or eval households —
   invented households only.
 - Never add logging of narratives or extracted profiles.
-- `STORE_NARRATIVES` stays `false` by default.
+- Every `HouseholdProfile` field carries a `persist` flag (keep, band
+  or drop); a new field that could hold health facts, ages or exact
+  amounts is `drop`. See `app/privacy.py`.
+- Log exceptions with `app.privacy.log_failure`, not
+  `logger.exception`, so error messages can't echo what someone typed.
 
 ## Pull requests
 

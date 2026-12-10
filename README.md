@@ -200,10 +200,20 @@ or privacy concern? See [SECURITY.md](SECURITY.md).
 
 This population is a known target for scams, so the bar is high:
 
-- **No PII, ever.** No names, handles, addresses, or payment info
-  are collected or stored.
-- **Narratives are not persisted** (`STORE_NARRATIVES=false`) — only
-  the structured profile and determinations, anonymously.
+- **No accounts and no names.** OpenHand never asks who you are.
+- **Your story is never saved.** Each screening keeps only a coarse,
+  anonymous summary: the day, the state, ranges for household size
+  and income, a few non-health facts (veteran, self-employed, filing
+  status), and the outcome of the screens that say nothing about
+  health. No ages, exact amounts, health facts, diagnoses, or reasons
+  text. Each profile field's `persist` flag decides this
+  (`app/privacy.py`), and a test fails on any field without one.
+- **What leaves the server.** The story goes to Anthropic's Claude to
+  read it; Anthropic says it deletes API inputs and outputs within 30
+  days. The web-search provider (Tavily) gets only program names, the
+  state, and a fixed category of help, never your words.
+- **Logs** record which step failed, never the error text or anything
+  you typed.
 - **Screening estimates, not decisions.** Only the agency that runs
   each program can determine eligibility. OpenHand is not legal,
   financial, or benefits advice.
