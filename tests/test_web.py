@@ -959,3 +959,12 @@ def test_footer_links_to_tech_domain():
     with TestClient(app) as client:
         resp = client.get("/")
     assert 'href="https://openhandnavigator.tech/"' in resp.text
+
+
+def test_pages_do_not_claim_nothing_is_stored():
+    """Each screening saves the household facts it used (app.models.Screening),
+    so no page may promise that nothing typed is stored."""
+    with TestClient(app) as client:
+        for path in ("/", "/about", "/mission"):
+            text = client.get(path).text.lower()
+            assert "nothing you type is stored" not in text, path
