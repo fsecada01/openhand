@@ -233,7 +233,12 @@ def test_cli_says_when_counting_began_after_the_window_start(
 
     check_count.main([])
 
-    assert "Counting began on 2026-12-08" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Counting began on 2026-12-08" in out
+    # The headline covers only the days that could have been counted,
+    # not the 30 the window asked for.
+    assert "Checks run, 2026-12-08 to 2026-12-10 (UTC): 4" in out
+    assert "2026-11-11" not in out
 
 
 def test_cli_does_not_create_a_missing_database(monkeypatch, tmp_path, capsys):

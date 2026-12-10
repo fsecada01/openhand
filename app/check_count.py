@@ -6,7 +6,9 @@ many checks produced a report. No time of day, address, session or
 content, so it can't say who ran a check or what they wrote, and a
 single row can't be linked back to a person.
 
-A check is counted when its first report is produced. Follow-up
+A check is counted when its first report is produced, whether it came
+from the web form or from `/api/v1/screen` (a script or an eval run
+against a live server counts like anyone else). Follow-up
 questions that refresh that report, clarifying rounds and checks that
 end without a report are not counted. A form submitted twice produces
 two reports and counts twice, and one person running two checks counts
@@ -33,11 +35,15 @@ logger = logging.getLogger(__name__)
 # Ten years. Past this a date subtraction can overflow.
 MAX_DAYS = 3650
 
-# One statement, so two checks finishing at the same moment can't lose
-# an increment. Valid on SQLite 3.24+ and PostgreSQL.
+# The table name comes from the model, never from input. One statement,
+# so two checks finishing at the same moment can't lose an increment.
+# `ON CONFLICT ... DO UPDATE` is valid on SQLite 3.24+ and PostgreSQL,
+# the two backends OpenHand supports; another one would need its own
+# upsert, and every write would then log "check count failed".
+_TABLE = DailyCheckCount.__tablename__
 _BUMP = text(
-    "INSERT INTO daily_check_count (day, count) VALUES (:day, 1) "
-    "ON CONFLICT (day) DO UPDATE SET count = daily_check_count.count + 1"
+    f"INSERT INTO {_TABLE} (day, count) VALUES (:day, 1) "
+    f"ON CONFLICT (day) DO UPDATE SET count = {_TABLE}.count + 1"
 ).bindparams(bindparam("day", type_=Date))
 
 
@@ -121,15 +127,18 @@ def main(argv: list[str] | None = None) -> None:
 
     counts = dict(daily_counts(engine, args.days))
     since = today() - timedelta(days=args.days - 1)
-    print(f"Checks run, {since} to {today()} (UTC): {sum(counts.values())}")
+    # The headline covers only days that could have been counted, so a
+    # tally deployed 3 days ago doesn't read like a month of data.
+    first = max(since, started)
+    print(f"Checks run, {first} to {today()} (UTC): {sum(counts.values())}")
+    if started > since:
+        print(f"Counting began on {started}; earlier days were not counted.")
     # Every day from the first one counted, so a day with no checks
     # shows as 0 and isn't mistaken for missing data.
-    day = max(since, started)
+    day = first
     while day <= today():
         print(f"  {day}  {counts.get(day, 0)}")
         day += timedelta(days=1)
-    if started > since:
-        print(f"Counting began on {started}; earlier days were not counted.")
     print("This counts reports, not people.")
 
 
