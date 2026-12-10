@@ -186,7 +186,8 @@ or privacy concern? See [SECURITY.md](SECURITY.md).
 
 - [x] **Phase 1 (now)** — conversational intake, deterministic
   screening (6 programs), plain-language results, eval gate
-- [ ] Cloud deployment (public POC)
+- [x] Cloud deployment (public POC), live at
+  [openhandnavigator.tech](https://openhandnavigator.tech)
 - [ ] **Phase 2** — in-app feedback → LLM ticket extraction →
   auto-filed GitHub issues; state-level rule variation; more programs
 - [ ] Rules-engine backends: evaluate PolicyEngine US / OpenFisca-US
