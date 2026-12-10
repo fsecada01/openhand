@@ -117,7 +117,7 @@ To see the count, run
 `docker compose exec openhand python -m app.check_count` (or
 `just check-count` locally; `--days 7` changes the window). It counts
 reports, not people, from the web form and the API alike, and only
-from the day it was first deployed. Databases from before PR 74 also hold an old
+from the first check after it was deployed. Databases from before PR 74 also hold an old
 `screening` table with full household profiles, health facts
 included. Delete it once with
 `docker compose exec openhand python -m app.legacy_screenings --apply`

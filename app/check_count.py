@@ -3,8 +3,10 @@
 OpenHand keeps nothing from a check, but the people who run it need to
 know whether anyone uses it. This keeps one number per day (UTC): how
 many checks produced a report. No time of day, address, session or
-content, so it can't say who ran a check or what they wrote, and a
-single row can't be linked back to a person.
+content, so it says how many, never who or what they wrote. It is a
+count, not a shield: on a quiet day a count of 1 means one check ran
+that day, and someone who already knew when a person used the site
+could match the two.
 
 A check is counted when its first report is produced, whether it came
 from the web form or from `/api/v1/screen` (a script or an eval run
@@ -132,7 +134,7 @@ def main(argv: list[str] | None = None) -> None:
     first = max(since, started)
     print(f"Checks run, {first} to {today()} (UTC): {sum(counts.values())}")
     if started > since:
-        print(f"Counting began on {started}; earlier days were not counted.")
+        print(f"First check counted on {started}; earlier days have no count.")
     # Every day from the first one counted, so a day with no checks
     # shows as 0 and isn't mistaken for missing data.
     day = first

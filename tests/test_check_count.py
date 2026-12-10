@@ -234,7 +234,7 @@ def test_cli_says_when_counting_began_after_the_window_start(
     check_count.main([])
 
     out = capsys.readouterr().out
-    assert "Counting began on 2026-12-08" in out
+    assert "First check counted on 2026-12-08" in out
     # The headline covers only the days that could have been counted,
     # not the 30 the window asked for.
     assert "Checks run, 2026-12-08 to 2026-12-10 (UTC): 4" in out

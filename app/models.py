@@ -13,8 +13,9 @@ from sqlmodel import Field, SQLModel
 class DailyCheckCount(SQLModel, table=True):
     """How many checks were run on a day (UTC). A number, nothing else.
 
-    No time of day, no address, no session, no content, and nothing that
-    links a count to a person. `app.check_count` is the only writer;
+    No time of day, no address, no session, no content: it says how
+    many checks ran, never who ran one. (On a quiet day a count of 1 does
+    mean one check ran that day.) `app.check_count` is the only writer;
     `tests/test_check_count.py` pins these two columns.
     """
 
