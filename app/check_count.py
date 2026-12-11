@@ -86,11 +86,10 @@ def first_day(engine: Engine) -> date | None:
     if not inspect(engine).has_table(DailyCheckCount.__tablename__):
         return None
     with Session(engine) as session:
-        # The cast matters: a bare `func.min` has no type, so SQLite
-        # would hand back the stored ISO string instead of a `date`.
-        return session.exec(
-            select(func.min(DailyCheckCount.day).cast(Date))
-        ).one()
+        # No cast: `func.min` already returns the column's type (a
+        # `date`), and SQLite's `CAST(... AS DATE)` has numeric affinity,
+        # which turns '2026-11-10' into the integer 2026.
+        return session.exec(select(func.min(DailyCheckCount.day))).one()
 
 
 def _missing_sqlite_file(engine: Engine) -> bool:
