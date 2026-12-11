@@ -13,9 +13,13 @@ up the database first if you want a copy.
 """
 
 import argparse
+import logging
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
+
+logger = logging.getLogger(__name__)
 
 # `screening_summary` only ever existed on unmerged PR 74 builds.
 LEGACY_TABLES = ("screening", "screening_summary")
@@ -55,11 +59,50 @@ def drop_legacy_tables(engine: Engine) -> dict[str, int]:
         counts = _counts(conn, engine)
         for table in counts:
             conn.execute(text(f"DROP TABLE {_quoted(engine, table)}"))
+    # Also when nothing was dropped: a rerun after a busy flush finds no
+    # tables, and this is what finishes the earlier delete.
+    if not flush_wal(engine):
+        logger.warning(
+            "SQLite could not finish checkpointing its write-ahead log, "
+            "so rows from dropped tables may still be readable in the "
+            "database file. Run this again once the app is idle, or "
+            "restart the app, to finish the delete."
+        )
     return counts
+
+
+def flush_wal(engine: Engine) -> bool:
+    """Move the write-ahead log into the database file and empty it.
+
+    The app runs SQLite in WAL mode (app.db). There a DROP TABLE lands
+    in the `-wal` file first, and the pages that held the old rows
+    only reach `openhand.db` at a checkpoint. A running app keeps a
+    connection open, and that stops SQLite checkpointing when this
+    command's own connection closes, so without this the old rows
+    would stay readable in the main file until the app restarts.
+
+    Returns False if SQLite reports the checkpoint as busy (a reader
+    held it up), True otherwise, including for databases that aren't
+    SQLite or aren't in WAL mode, where there is nothing to flush.
+    A lock that outlasts SQLite's busy timeout counts as busy too.
+    """
+    if engine.dialect.name != "sqlite":
+        return True
+    try:
+        with engine.connect() as conn:
+            busy, _log, _moved = conn.exec_driver_sql(
+                "PRAGMA wal_checkpoint(TRUNCATE)"
+            ).one()
+    except OperationalError:
+        return False
+    return not busy
 
 
 def main(argv: list[str] | None = None) -> None:
     from app.db import engine
+
+    # Show warnings (the log calls above) plainly on stderr.
+    logging.basicConfig(format="%(levelname)s: %(message)s")
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true")

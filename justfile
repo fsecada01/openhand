@@ -64,12 +64,19 @@ claude-p prompt:
 
 # --- Misc ---
 
+# How many checks were run in the last 30 days (--days N to change).
+# Counts checks, not people.
+# In production: docker compose exec openhand python -m app.check_count
+check-count *args:
+    uv run python -m app.check_count {{args}}
+
 # Old `screening` rows (before PR 74) hold full profiles. Reports how
 # many; pass --apply to delete the table. Can't be undone.
 # In production: docker compose exec openhand python -m app.legacy_screenings
 legacy-screenings *args:
     uv run python -m app.legacy_screenings {{args}}
 
-# Wipes the local dev sqlite file (not the Docker volume).
+# Wipes the local dev sqlite file and its write-ahead log files (not
+# the Docker volume).
 db-reset:
-    rm -f openhand.db
+    rm -f openhand.db openhand.db-wal openhand.db-shm

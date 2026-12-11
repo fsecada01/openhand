@@ -1,10 +1,12 @@
 """What OpenHand keeps, logs or sends about a screening.
 
-OpenHand keeps nothing. A screening writes nothing to the database,
-so no story, household fact, health fact or result outlives the
-request (a test checks every table). What reaches the web-search
-provider is decided in `app.services.resource_search` and
-`app.llm.need_category`: never the person's words.
+OpenHand keeps nothing from a screening. It writes no story, household
+fact, health fact or result to the database, so none outlives the
+request (a test checks every table). The one exception is a count of
+how many checks ran each day, a bare number (see `app.check_count`).
+What reaches the web-search provider is decided in
+`app.services.resource_search` and `app.llm.need_category`: never the
+person's words.
 
 What is left is logging. `log_failure` logs an exception's type and
 stack without its message, because messages (validation errors above

@@ -114,25 +114,12 @@ def _stub_llm(monkeypatch, router):
     )
 
 
-@pytest.fixture
-def tmp_engine(monkeypatch, tmp_path):
-    """A fresh database for the test, so it never reads or writes the
-    developer's openhand.db."""
-    from sqlalchemy import create_engine
-
-    from app import db
-
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'test.db'}",
-        connect_args={"check_same_thread": False},
-    )
-    monkeypatch.setattr(db, "engine", engine)
-    return engine
-
-
 @pytest.mark.parametrize("path", ["/api/v1/screen", "/screen"])
-def test_a_screening_writes_nothing_to_any_table(monkeypatch, tmp_engine, path):
-    """End to end with the LLM passes stubbed: every table, same rows."""
+def test_a_screening_writes_nothing_but_the_tally(
+    monkeypatch, tmp_engine, path
+):
+    """End to end with the LLM passes stubbed: every table is unchanged
+    except the daily tally, which moves by exactly one."""
     from app.main import app
     from app.routers import api_v1
     from app.routers import screen as screen_router
@@ -154,19 +141,33 @@ def test_a_screening_writes_nothing_to_any_table(monkeypatch, tmp_engine, path):
     assert resp.status_code == 200
     assert before["disabilitycondition"] > 0, "expected the seeded database"
     assert "SNAP" in resp.text
+    # Every table but the tally is untouched; the tally is one check
+    # higher, as one number on one row.
+    assert after.pop(TALLY_TABLE) == before.pop(TALLY_TABLE) + 1
     assert after == before
+    # ... and the one row holds a count of one, not some other number.
+    with tmp_engine.connect() as conn:
+        counts = (
+            conn.exec_driver_sql(f"SELECT count FROM {TALLY_TABLE}")
+            .scalars()
+            .all()
+        )
+    assert counts == [1]
 
 
 # Tables of seeded reference data, never anything from a screening.
 REFERENCE_TABLES = {"disabilitycondition"}
+# The one table a screening touches: a number per day, see
+# app.check_count. tests/test_check_count.py pins its columns.
+TALLY_TABLE = "daily_check_count"
 
 
-def test_only_reference_tables_exist():
+def test_only_reference_tables_and_the_tally_exist():
     from sqlmodel import SQLModel
 
     import app.models  # noqa: F401  (register tables)
 
-    extra = set(SQLModel.metadata.tables) - REFERENCE_TABLES
+    extra = set(SQLModel.metadata.tables) - REFERENCE_TABLES - {TALLY_TABLE}
     assert not extra, (
         f"New tables {sorted(extra)}: a screening must not be saved. If "
         "this is seeded reference data, add it to REFERENCE_TABLES."

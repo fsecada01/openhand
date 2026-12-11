@@ -5,13 +5,13 @@ import uuid
 from typing import Annotated
 
 import anthropic
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
 
-from app import config
+from app import check_count, config
 from app.db import get_session
 from app.engine import evaluate
 from app.llm import explain as explain_mod
@@ -167,6 +167,7 @@ async def mission():
 @limiter.limit(config.RATE_LIMIT_SCREEN)
 async def screen(
     request: Request,
+    background: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
     # FastAPI's Form() treats a submitted empty string as a missing
     # required field, not an empty value — the "end here" button
@@ -305,13 +306,22 @@ async def screen(
                 )
             )
 
-        return _render_results(
+        response = _render_results(
             combined,
             extraction,
             session,
             round_num=round_num,
             offer_feedback=not at_round_limit,
         )
+        # The first report is the one thing counted as a check: it is
+        # reached once per check, after the report rendered. Phase-2
+        # refreshes and the fallback above re-render an existing one.
+        # After the response: the tally write is synchronous SQLite, so
+        # it runs in a thread once the report is sent, and can never
+        # delay the person's results or hold a second pool connection
+        # in front of this request's own session.
+        background.add_task(check_count.record_check)
+        return response
     finally:
         request_id_var.reset(token)
 
