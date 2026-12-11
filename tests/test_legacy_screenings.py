@@ -1,6 +1,6 @@
 """Deleting the screening tables older versions saved."""
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 
 from app import legacy_screenings
 
@@ -59,12 +59,17 @@ def test_apply_says_so_when_there_is_nothing_to_delete(
 
 
 def _wal_legacy_db(tmp_path, timeout=5):
-    """The legacy database as the app sees it: WAL mode, with a second
-    connection left open the way a running app's pool does."""
+    """The legacy database as production has it: WAL mode, secure_delete
+    on (as in the Alpine image), the old text already in the main file."""
     path = tmp_path / "old.db"
     engine = create_engine(
         f"sqlite:///{path}", connect_args={"timeout": timeout}
     )
+
+    @event.listens_for(engine, "connect")
+    def _secure_delete(dbapi_connection, _record):
+        dbapi_connection.execute("PRAGMA secure_delete=ON")
+
     with engine.begin() as conn:
         conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         conn.exec_driver_sql(
@@ -73,10 +78,16 @@ def _wal_legacy_db(tmp_path, timeout=5):
         conn.exec_driver_sql(
             "INSERT INTO screening (narrative) VALUES ('Jane Doe story')"
         )
+    with engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert STORY in path.read_bytes(), "setup: text should be in the file"
     return engine, path
 
 
-def test_apply_leaves_nothing_waiting_in_the_wal(tmp_path):
+STORY = b"Jane Doe story"
+
+
+def test_apply_erases_the_old_text_from_the_database_file(tmp_path):
     """In WAL mode the drop only reaches the main file at a checkpoint,
     and a connection the app holds open stops the usual one on close."""
     import sqlite3
@@ -90,6 +101,7 @@ def test_apply_leaves_nothing_waiting_in_the_wal(tmp_path):
 
         wal = path.with_name(path.name + "-wal")
         assert not wal.exists() or wal.stat().st_size == 0
+        assert STORY not in path.read_bytes()
         assert not inspect(engine).has_table("screening")
     finally:
         app_connection.close()
@@ -110,9 +122,42 @@ def test_a_reader_that_blocks_the_flush_is_reported(tmp_path, caplog):
 
         assert counts == {"screening": 1}  # the drop itself still happened
         assert "could not finish checkpointing" in caplog.text
+        assert "Run this again" in caplog.text
         assert "Jane Doe" not in caplog.text
     finally:
         reader.close()
+
+
+def test_running_it_again_finishes_a_flush_that_was_busy(tmp_path):
+    """The warning says to rerun. The rerun finds no tables, and it
+    still has to empty the log."""
+    import sqlite3
+
+    engine, path = _wal_legacy_db(tmp_path, timeout=0.1)
+    reader = sqlite3.connect(path, timeout=0.1)
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM screening").fetchall()
+    legacy_screenings.drop_legacy_tables(engine)
+    assert STORY in path.read_bytes()  # still waiting in the file
+    reader.close()
+
+    assert legacy_screenings.drop_legacy_tables(engine) == {}
+
+    assert STORY not in path.read_bytes()
+
+
+def test_a_lock_error_in_the_flush_is_reported_not_raised(
+    tmp_path, monkeypatch
+):
+    from sqlalchemy.exc import OperationalError
+
+    engine, _ = _wal_legacy_db(tmp_path)
+
+    def locked(*args, **kwargs):
+        raise OperationalError("PRAGMA", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(type(engine), "connect", locked, raising=False)
+    assert legacy_screenings.flush_wal(engine) is False
 
 
 def test_flush_wal_is_quiet_when_there_is_no_wal(tmp_path):

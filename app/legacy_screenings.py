@@ -17,6 +17,7 @@ import logging
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 logger = logging.getLogger(__name__)
 
@@ -58,12 +59,14 @@ def drop_legacy_tables(engine: Engine) -> dict[str, int]:
         counts = _counts(conn, engine)
         for table in counts:
             conn.execute(text(f"DROP TABLE {_quoted(engine, table)}"))
-    if counts and not flush_wal(engine):
+    # Also when nothing was dropped: a rerun after a busy flush finds no
+    # tables, and this is what finishes the earlier delete.
+    if not flush_wal(engine):
         logger.warning(
-            "The tables are dropped, but SQLite could not finish "
-            "checkpointing its write-ahead log, so the old rows may "
-            "still be readable in the database file. Stop the app and "
-            "run this again, or restart it, to finish the delete."
+            "SQLite could not finish checkpointing its write-ahead log, "
+            "so rows from dropped tables may still be readable in the "
+            "database file. Run this again once the app is idle, or "
+            "restart the app, to finish the delete."
         )
     return counts
 
@@ -81,18 +84,25 @@ def flush_wal(engine: Engine) -> bool:
     Returns False if SQLite reports the checkpoint as busy (a reader
     held it up), True otherwise, including for databases that aren't
     SQLite or aren't in WAL mode, where there is nothing to flush.
+    A lock that outlasts SQLite's busy timeout counts as busy too.
     """
     if engine.dialect.name != "sqlite":
         return True
-    with engine.connect() as conn:
-        busy, _log, _moved = conn.exec_driver_sql(
-            "PRAGMA wal_checkpoint(TRUNCATE)"
-        ).one()
+    try:
+        with engine.connect() as conn:
+            busy, _log, _moved = conn.exec_driver_sql(
+                "PRAGMA wal_checkpoint(TRUNCATE)"
+            ).one()
+    except OperationalError:
+        return False
     return not busy
 
 
 def main(argv: list[str] | None = None) -> None:
     from app.db import engine
+
+    # Show warnings (the log calls above) plainly on stderr.
+    logging.basicConfig(format="%(levelname)s: %(message)s")
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true")

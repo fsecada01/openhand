@@ -113,17 +113,26 @@ docker compose up --build   # → http://127.0.0.1:8000
 The sqlite database lives in the `openhand_data` named volume, not
 inside the container. It holds reference data and one number per day
 (how many checks were run); a screening writes nothing else to it.
-To see the count, run
+Those daily rows are never deleted: one per day, for as long as the
+database exists. To see the count, run
 `docker compose exec openhand python -m app.check_count` (or
 `just check-count` locally; `--days 7` changes the window). It counts
-reports, not people, from the web form and the API alike, and only
-from the first check after it was deployed. Databases from before PR 74 also hold an old
-`screening` table with full household profiles, health facts
-included. Delete it once with
-`docker compose exec openhand python -m app.legacy_screenings --apply`
-(run it without `--apply` first to see what it holds; the delete
-can't be undone). A container is considered up once `/healthz`
-returns `200`.
+checks, not people, from the web form and the API alike, and only from
+the first check after it was deployed. The database runs in SQLite's
+write-ahead log mode, so `openhand.db-wal` and `openhand.db-shm` sit
+beside `openhand.db` on the volume: back up the whole volume, not just
+`openhand.db`, or recent writes can be missing from the copy. The mode
+is stored in the database file, so it stays on even if this code is
+removed.
+
+Databases from before PR 74 also hold an old `screening` table with full
+household profiles, health facts included. Delete it once with `docker
+compose exec openhand python -m app.legacy_screenings --apply` (run it
+without `--apply` first to see what it holds; the delete can't be
+undone). It also empties the write-ahead log, so the old rows are gone
+from `openhand.db` while the app keeps running; if it warns that it
+couldn't, run it again once the app is idle, or restart the app. A
+container is considered up once `/healthz` returns `200`.
 
 CI builds and pushes `fsecada01/openhand:latest` (+ `:<git-sha>`) to
 Docker Hub on every push to `main` (see
@@ -213,10 +222,11 @@ or privacy concern? See [SECURITY.md](SECURITY.md).
 This population is a known target for scams, so the bar is high:
 
 - **No accounts and no names.** OpenHand never asks who you are.
-- **Nothing is kept.** A screening writes nothing to the database: no
-  story, household facts, health facts, results, or record that a
-  screening happened. A test checks every table before and after a
-  screening through both the web form and the API.
+- **Nothing about you is kept.** A screening saves no story, household
+  facts, health facts or results. The one thing OpenHand records is a
+  daily count of how many checks were run: a date and a number, with
+  no time, address or content. A test checks every table before and
+  after a screening through both the web form and the API.
 - **What leaves the server.** The story goes to Anthropic's Claude to
   read it; Anthropic says it deletes API inputs and outputs within 30
   days. The web-search provider (Tavily) gets only program names, the

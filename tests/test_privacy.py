@@ -145,6 +145,14 @@ def test_a_screening_writes_nothing_but_the_tally(
     # higher, as one number on one row.
     assert after.pop(TALLY_TABLE) == before.pop(TALLY_TABLE) + 1
     assert after == before
+    # ... and the one row holds a count of one, not some other number.
+    with tmp_engine.connect() as conn:
+        counts = (
+            conn.exec_driver_sql(f"SELECT count FROM {TALLY_TABLE}")
+            .scalars()
+            .all()
+        )
+    assert counts == [1]
 
 
 # Tables of seeded reference data, never anything from a screening.

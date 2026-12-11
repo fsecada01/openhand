@@ -11,6 +11,10 @@ from app.privacy import log_failure
 
 logger = logging.getLogger(__name__)
 
+# Whether the WAL fallback has been reported, so a database that can't
+# do WAL logs once, not once per pooled connection.
+_wal_warned = False
+
 connect_args = (
     {"check_same_thread": False}
     if config.DATABASE_URL.startswith("sqlite")
@@ -33,13 +37,31 @@ if config.DATABASE_URL.startswith("sqlite"):
         # An optimization, not a requirement: on a read-only or
         # non-writable database directory the pragma can fail, and a
         # failed connect would take every query — even read-only ones —
-        # down with it. Warn once per failure and carry on without WAL.
+        # down with it. On a filesystem that can't do WAL it doesn't
+        # fail at all: it answers with the mode it kept. Either way,
+        # say so once and carry on without WAL.
+        #
+        # The mode is stored in the database file, so it outlives this
+        # code, and `openhand.db-wal` / `-shm` sit beside the file on
+        # the volume (README, "Docker").
+        global _wal_warned
         try:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
+            mode = cursor.fetchone()[0]
             cursor.close()
         except Exception:
-            log_failure(logger, "WAL pragma failed; continuing in default mode")
+            if not _wal_warned:
+                _wal_warned = True
+                log_failure(
+                    logger, "WAL pragma failed; continuing in default mode"
+                )
+        else:
+            if str(mode).lower() != "wal" and not _wal_warned:
+                _wal_warned = True
+                logger.warning(
+                    "SQLite stayed in %r mode; continuing without WAL", mode
+                )
 
 
 def init_db() -> None:

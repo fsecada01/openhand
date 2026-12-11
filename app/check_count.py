@@ -6,7 +6,8 @@ many checks produced a report. No time of day, address, session or
 content, so it says how many, never who or what they wrote. It is a
 count, not a shield: on a quiet day a count of 1 means one check ran
 that day, and someone who already knew when a person used the site
-could match the two.
+could match the two. The rows are never deleted: one per day, kept
+as long as the database is.
 
 A check is counted when its first report is produced, whether it came
 from the web form or from `/api/v1/screen` (a script or an eval run
@@ -14,7 +15,7 @@ against a live server counts like anyone else). Follow-up
 questions that refresh that report, clarifying rounds and checks that
 end without a report are not counted. A form submitted twice produces
 two reports and counts twice, and one person running two checks counts
-twice: this is a count of reports, not of people.
+twice: this is a count of checks, not of people.
 
     python -m app.check_count             # the last 30 days
     python -m app.check_count --days 7
@@ -56,26 +57,31 @@ def today() -> date:
 def record_check(engine: Engine | None = None) -> None:
     """Add one to today's count. Never raises: counting must not cost
     anyone their results."""
-    if engine is None:
-        from app import db
-
-        engine = db.engine
     try:
+        if engine is None:
+            from app import db
+
+            engine = db.engine
         with engine.begin() as conn:
             conn.execute(_BUMP, {"day": today()})
     except Exception:
         log_failure(logger, "check count failed")
 
 
-def daily_counts(engine: Engine, days: int) -> list[tuple[date, int]]:
-    """(day, checks) for the last `days` UTC days, today included."""
-    since = today() - timedelta(days=days - 1)
+def daily_counts(
+    engine: Engine, days: int, end: date | None = None
+) -> list[tuple[date, int]]:
+    """(day, checks) for the `days` UTC days up to `end` (default
+    today), `end` included."""
+    end = end or today()
+    since = end - timedelta(days=days - 1)
     if not inspect(engine).has_table(DailyCheckCount.__tablename__):
         return []
     with Session(engine) as session:
         rows = session.exec(
             select(DailyCheckCount)
             .where(DailyCheckCount.day >= since)
+            .where(DailyCheckCount.day <= end)
             .order_by(DailyCheckCount.day)
         ).all()
     return [(row.day, row.count) for row in rows]
@@ -130,21 +136,24 @@ def main(argv: list[str] | None = None) -> None:
         print("No checks counted yet.")
         return
 
-    counts = dict(daily_counts(engine, args.days))
-    since = today() - timedelta(days=args.days - 1)
+    # One reading of the clock, so the total, the headline and the
+    # lines under it describe the same window even across midnight UTC.
+    end = today()
+    counts = dict(daily_counts(engine, args.days, end))
+    since = end - timedelta(days=args.days - 1)
     # The headline covers only days that could have been counted, so a
     # tally deployed 3 days ago doesn't read like a month of data.
     first = max(since, started)
-    print(f"Checks run, {first} to {today()} (UTC): {sum(counts.values())}")
+    print(f"Checks run, {first} to {end} (UTC): {sum(counts.values())}")
     if started > since:
         print(f"First check counted on {started}; earlier days have no count.")
     # Every day from the first one counted, so a day with no checks
     # shows as 0 and isn't mistaken for missing data.
     day = first
-    while day <= today():
+    while day <= end:
         print(f"  {day}  {counts.get(day, 0)}")
         day += timedelta(days=1)
-    print("This counts reports, not people.")
+    print("This counts checks, not people.")
 
 
 if __name__ == "__main__":

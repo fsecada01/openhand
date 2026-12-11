@@ -73,6 +73,37 @@ def test_counting_never_raises(tmp_path, caplog):
     assert "message withheld" in caplog.text
 
 
+def test_counting_never_raises_when_the_engine_cannot_be_found(
+    monkeypatch, caplog
+):
+    """The default engine is looked up inside the guard too."""
+    from app import db
+
+    monkeypatch.delattr(db, "engine")
+    with caplog.at_level(logging.ERROR):
+        real_record_check()
+    assert "check count failed" in caplog.text
+
+
+def test_a_count_run_across_midnight_describes_one_window(
+    engine, monkeypatch, capsys
+):
+    """The headline, the lines and the total all read one clock."""
+    days = iter([TODAY, TODAY + timedelta(days=1)])
+    monkeypatch.setattr(check_count, "today", lambda: next(days, None))
+    monkeypatch.setattr("app.db.engine", engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO daily_check_count (day, count) VALUES (:d, 4)"),
+            {"d": TODAY},
+        )
+
+    check_count.main(["--days", "2"])
+
+    out = capsys.readouterr().out
+    assert f"{TODAY} to {TODAY} (UTC): 4" in out
+
+
 def _post(client, path):
     if path.startswith("/api"):
         return client.post(path, json={"narrative": STORY})
@@ -216,7 +247,7 @@ def test_cli_reports_the_window_and_says_what_it_counts(
 
     assert "(UTC): 7" in out  # 3 + 4; the 40-day-old row is outside
     assert "2026-12-10  3" in out
-    assert "reports, not people" in out
+    assert "checks, not people" in out
 
 
 def test_cli_says_when_counting_began_after_the_window_start(
