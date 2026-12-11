@@ -13,9 +13,12 @@ up the database first if you want a copy.
 """
 
 import argparse
+import logging
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
+
+logger = logging.getLogger(__name__)
 
 # `screening_summary` only ever existed on unmerged PR 74 builds.
 LEGACY_TABLES = ("screening", "screening_summary")
@@ -55,7 +58,37 @@ def drop_legacy_tables(engine: Engine) -> dict[str, int]:
         counts = _counts(conn, engine)
         for table in counts:
             conn.execute(text(f"DROP TABLE {_quoted(engine, table)}"))
+    if counts and not flush_wal(engine):
+        logger.warning(
+            "The tables are dropped, but SQLite could not finish "
+            "checkpointing its write-ahead log, so the old rows may "
+            "still be readable in the database file. Stop the app and "
+            "run this again, or restart it, to finish the delete."
+        )
     return counts
+
+
+def flush_wal(engine: Engine) -> bool:
+    """Move the write-ahead log into the database file and empty it.
+
+    The app runs SQLite in WAL mode (app.db). There a DROP TABLE lands
+    in the `-wal` file first, and the pages that held the old rows
+    only reach `openhand.db` at a checkpoint. A running app keeps a
+    connection open, and that stops SQLite checkpointing when this
+    command's own connection closes, so without this the old rows
+    would stay readable in the main file until the app restarts.
+
+    Returns False if SQLite reports the checkpoint as busy (a reader
+    held it up), True otherwise, including for databases that aren't
+    SQLite or aren't in WAL mode, where there is nothing to flush.
+    """
+    if engine.dialect.name != "sqlite":
+        return True
+    with engine.connect() as conn:
+        busy, _log, _moved = conn.exec_driver_sql(
+            "PRAGMA wal_checkpoint(TRUNCATE)"
+        ).one()
+    return not busy
 
 
 def main(argv: list[str] | None = None) -> None:
