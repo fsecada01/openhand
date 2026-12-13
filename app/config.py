@@ -83,6 +83,22 @@ RATE_LIMIT_SCREEN: str = config("RATE_LIMIT_SCREEN", default="10/minute")
 # setting.
 FORWARDED_ALLOW_IPS: str = config("FORWARDED_ALLOW_IPS", default="127.0.0.1")
 
+
+def _check_forwarded_allow_ips(value: str) -> str:
+    """Fail at startup on "*": uvicorn honours it as trust-everyone and
+    takes the left-most X-Forwarded-For entry, so one typo would
+    silently disable the trust gate and let any visitor spoof
+    X-Forwarded-For to reset their own rate-limit bucket."""
+    if any(entry.strip() == "*" for entry in value.split(",")):
+        raise ValueError(
+            'FORWARDED_ALLOW_IPS must list the reverse proxy\'s address(es) '
+            'explicitly, never "*"'
+        )
+    return value
+
+
+_check_forwarded_allow_ips(FORWARDED_ALLOW_IPS)
+
 # Controls verbosity of app.* loggers (see app.logging_config). INFO
 # surfaces one line per external API call (Anthropic/Tavily) with
 # timing and outcome — no narrative content — for traceability.

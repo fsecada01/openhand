@@ -28,6 +28,29 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 VISITOR_A = "203.0.113.10"
 VISITOR_B = "203.0.113.11"
 UNTRUSTED_PEER = "198.51.100.7"
+# A left-most X-Forwarded-For entry a visitor could inject in front of
+# their own address (documentation range).
+SPOOFED_ENTRY = "203.0.113.99"
+
+# The trust setting the app ships with: uvicorn's own loopback-only
+# default.
+TRUSTED_PROXY = "127.0.0.1"
+
+
+def _shipped_trust_default():
+    """Return the test proxy address, pinning the trust setting the app
+    ships with instead of adapting to whatever FORWARDED_ALLOW_IPS the
+    environment happens to set — otherwise a developer shell, CI env or
+    stack.env value silently changes what these tests verify."""
+    trusted = config.FORWARDED_ALLOW_IPS
+    assert [host.strip() for host in trusted.split(",") if host.strip()] == [
+        TRUSTED_PROXY
+    ], (
+        "these tests verify the shipped default FORWARDED_ALLOW_IPS "
+        f"(loopback only); this environment sets {trusted!r}"
+    )
+    return TRUSTED_PROXY
+
 
 # RATE_LIMIT_SCREEN defaults to 10/minute. 25 attempts exhaust any
 # limit up to 24 even if one fixed-window boundary is crossed
@@ -82,16 +105,10 @@ def test_only_the_trusted_proxy_s_forwarded_for_splits_rate_limit_buckets(
 
     monkeypatch.setattr(api_v1.intake, "extract", unconfigured_intake)
 
-    # Follow the app's own trust setting rather than hard-coding an
-    # address it may not trust: the test proxy presents itself as the
-    # first configured address (uvicorn's default: 127.0.0.1).
-    trusted = getattr(config, "FORWARDED_ALLOW_IPS", "127.0.0.1")
-    if not isinstance(trusted, str):
-        trusted = ",".join(trusted)
-    proxy = next(
-        (host.strip() for host in trusted.split(",") if host.strip()),
-        "127.0.0.1",
-    )
+    # The test proxy presents itself as the address the app ships
+    # with (uvicorn's loopback-only default), pinned so the test
+    # always verifies the same setting.
+    proxy = _shipped_trust_default()
 
     # Criterion 1: two visitors behind the trusted proxy get separate
     # buckets — exhausting one must not rate-limit the next.
@@ -125,6 +142,63 @@ def test_only_the_trusted_proxy_s_forwarded_for_splits_rate_limit_buckets(
             "an untrusted peer rotated X-Forwarded-For on every "
             "request and never hit the limit: only the trusted proxy's "
             "header may decide the bucket"
+        )
+
+
+def test_multi_entry_forwarded_for_keys_on_the_visitor_not_the_spoofed_entry(
+    tmp_engine, monkeypatch
+):
+    """A trusted proxy may receive a multi-entry X-Forwarded-For
+    ("spoofed entry, real client") — the case the README's safety
+    paragraph depends on. uvicorn must pick the right-most untrusted
+    entry (the visitor), not the left-most entry a visitor controls,
+    or the visitor can move their own bucket. That selection rule has
+    changed across uvicorn releases, so pin it here rather than let an
+    upgrade flip it under a green suite.
+
+    The all-trusted case is covered too: when every entry is a trusted
+    address the request must still be rate-limited normally instead of
+    failing open or crashing.
+    """
+
+    def unconfigured_intake(narrative, **_):
+        raise LLMNotConfiguredError("no ANTHROPIC_API_KEY in tests")
+
+    monkeypatch.setattr(api_v1.intake, "extract", unconfigured_intake)
+
+    proxy = _shipped_trust_default()
+
+    # A spoofed entry in front of the visitor's address must not become
+    # the bucket key.
+    with TestClient(app, client=(proxy, 5555)) as client:
+        statuses = _screen_statuses(
+            client, f"{SPOOFED_ENTRY}, {VISITOR_A}", MAX_ATTEMPTS
+        )
+        assert 429 in statuses, (
+            "the rate limit never engaged in this environment; check "
+            "RATE_LIMIT_SCREEN"
+        )
+        spoofed = client.post(
+            "/api/v1/screen",
+            json={"narrative": "help"},
+            headers={"X-Forwarded-For": SPOOFED_ENTRY},
+        )
+        assert spoofed.status_code != 429, (
+            "the bucket keyed on the spoofed left-most X-Forwarded-For "
+            "entry: from a trusted peer uvicorn must key on the "
+            "right-most untrusted entry (the visitor), so the exhausted "
+            "bucket belongs to VISITOR_A, not to the spoofed entry"
+        )
+
+    # Every entry trusted: uvicorn has no untrusted entry to pick, and
+    # must fall back without crashing and keep rate-limiting normally.
+    with TestClient(app, client=(proxy, 5555)) as client:
+        statuses = _screen_statuses(
+            client, f"{TRUSTED_PROXY}, {TRUSTED_PROXY}", MAX_ATTEMPTS
+        )
+        assert 429 in statuses, (
+            "an all-trusted X-Forwarded-For stopped being rate-limited: "
+            "uvicorn must fall back to a trusted entry, not fail open"
         )
 
 
