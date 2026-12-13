@@ -1,0 +1,195 @@
+"""Reverse-proxy trust tests (E0-T8, design D11/F8).
+
+Behind Traefik the app saw one single private address for every
+request, so all visitors shared one 10/minute bucket — and once the
+proxy is trusted, uvicorn's access log would print every visitor's
+real address. These tests pin both halves of the fix: rate-limit per
+real visitor (never per proxy address), and never log a client
+address.
+"""
+
+import io
+import logging
+import re
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app import config
+from app.llm.client import LLMNotConfiguredError
+from app.logging_config import configure_logging
+from app.main import app
+from app.routers import api_v1
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Documentation ranges only (RFC 5737 / RFC 2606) — these tests never
+# use a real address, and the app never hard-codes one either.
+VISITOR_A = "203.0.113.10"
+VISITOR_B = "203.0.113.11"
+UNTRUSTED_PEER = "198.51.100.7"
+
+# RATE_LIMIT_SCREEN defaults to 10/minute. 25 attempts exhaust any
+# limit up to 24 even if one fixed-window boundary is crossed
+# mid-test; the loop stops at the first 429, so a typical run is
+# ~11 requests per bucket.
+MAX_ATTEMPTS = 25
+
+
+def _screen_statuses(client, forwarded_for, attempts):
+    """POST /api/v1/screen up to `attempts` times, stopping at the
+    first 429, and return the list of statuses. Each request claims
+    `forwarded_for` — one value, or one per attempt from a list — as
+    its visitor's address via X-Forwarded-For.
+
+    Intake is stubbed to raise LLMNotConfiguredError, so every
+    request the limiter lets through answers 503; only the 429s
+    matter here.
+    """
+    values = (
+        forwarded_for
+        if isinstance(forwarded_for, list)
+        else [forwarded_for] * attempts
+    )
+    statuses = []
+    for value in values[:attempts]:
+        resp = client.post(
+            "/api/v1/screen",
+            json={"narrative": "help"},
+            headers={"X-Forwarded-For": value},
+        )
+        statuses.append(resp.status_code)
+        if resp.status_code == 429:
+            break
+    return statuses
+
+
+def test_only_the_trusted_proxy_s_forwarded_for_splits_rate_limit_buckets(
+    tmp_engine, monkeypatch
+):
+    """Acceptance criteria 1 and 2.
+
+    The app must run wrapped in uvicorn's ProxyHeadersMiddleware,
+    trusting exactly the addresses in FORWARDED_ALLOW_IPS (uvicorn's
+    own default when unset), so requests arriving from the trusted
+    proxy are keyed on the visitor's X-Forwarded-For instead of the
+    proxy's address — and everyone else's X-Forwarded-For is ignored,
+    or the limit is a suggestion any visitor can reset.
+    """
+
+    def unconfigured_intake(narrative, **_):
+        raise LLMNotConfiguredError("no ANTHROPIC_API_KEY in tests")
+
+    monkeypatch.setattr(api_v1.intake, "extract", unconfigured_intake)
+
+    # Follow the app's own trust setting rather than hard-coding an
+    # address it may not trust: the test proxy presents itself as the
+    # first configured address (uvicorn's default: 127.0.0.1).
+    trusted = getattr(config, "FORWARDED_ALLOW_IPS", "127.0.0.1")
+    if not isinstance(trusted, str):
+        trusted = ",".join(trusted)
+    proxy = next(
+        (host.strip() for host in trusted.split(",") if host.strip()),
+        "127.0.0.1",
+    )
+
+    # Criterion 1: two visitors behind the trusted proxy get separate
+    # buckets — exhausting one must not rate-limit the next.
+    with TestClient(app, client=(proxy, 5555)) as client:
+        statuses = _screen_statuses(client, VISITOR_A, MAX_ATTEMPTS)
+        assert 429 in statuses, (
+            "the rate limit never engaged in this environment; check "
+            "RATE_LIMIT_SCREEN"
+        )
+        next_visitor = client.post(
+            "/api/v1/screen",
+            json={"narrative": "help"},
+            headers={"X-Forwarded-For": VISITOR_B},
+        )
+        assert next_visitor.status_code != 429, (
+            "a second visitor behind the trusted proxy landed in the "
+            "first visitor's bucket: requests from a trusted proxy "
+            "must be keyed on X-Forwarded-For (the app needs uvicorn's "
+            "ProxyHeadersMiddleware), not on the proxy's own address"
+        )
+
+    # Criterion 2: an untrusted peer must not be able to change its
+    # bucket by varying X-Forwarded-For.
+    with TestClient(app, client=(UNTRUSTED_PEER, 5555)) as client:
+        statuses = _screen_statuses(
+            client,
+            [f"203.0.113.{20 + i}" for i in range(MAX_ATTEMPTS)],
+            MAX_ATTEMPTS,
+        )
+        assert 429 in statuses, (
+            "an untrusted peer rotated X-Forwarded-For on every "
+            "request and never hit the limit: only the trusted proxy's "
+            "header may decide the bucket"
+        )
+
+
+def test_uvicorn_access_output_contains_no_client_address():
+    """Acceptance criterion 3.
+
+    Once the proxy is trusted, uvicorn's default access line prints
+    every visitor's real address. Log a record shaped exactly like
+    uvicorn's and check what the handlers `configure_logging`
+    installs actually emit — a fix that drops or rewrites the record
+    (or silences the logger) all pass by emitting no address.
+    """
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    try:
+        configure_logging()
+        # The record below is INFO: make sure the app-wide level is
+        # not the only thing keeping it out of the captured output.
+        root.setLevel(logging.INFO)
+        stream = io.StringIO()
+        for handler in root.handlers:
+            if hasattr(handler, "stream"):
+                handler.stream = stream
+        # uvicorn/protocols/http/h11_impl.py logs exactly this shape,
+        # client address first:
+        # '%s - "%s %s HTTP/%s" %d'
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d',
+            "203.0.113.9:54321",
+            "POST",
+            "/api/v1/screen",
+            "1.1",
+            200,
+        )
+        output = stream.getvalue()
+    finally:
+        root.handlers = saved_handlers
+        root.setLevel(saved_level)
+    assert "203.0.113.9" not in output, (
+        "the uvicorn.access logger emitted a client address; the app "
+        "must not log visitor addresses"
+    )
+
+
+def test_readme_documents_forwarded_allow_ips():
+    """Acceptance criterion 4: the README tells the deployer to set
+    FORWARDED_ALLOW_IPS to the reverse proxy's address only — never
+    `*`, which would let any client spoof X-Forwarded-For and move
+    their own rate-limit bucket."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "FORWARDED_ALLOW_IPS" in readme
+    lines = readme.splitlines()
+    mentioned = [
+        i for i, line in enumerate(lines) if "FORWARDED_ALLOW_IPS" in line
+    ]
+    window = "\n".join(
+        line
+        for i, line in enumerate(lines)
+        if any(abs(i - m) <= 5 for m in mentioned)
+    ).lower()
+    assert "proxy" in window, (
+        "the README should say FORWARDED_ALLOW_IPS is the reverse "
+        "proxy's address"
+    )
+    assert "never" in window or "must not" in window or "do not" in window
+    assert re.search(r"[`\"']\*[`\"']", window), (
+        "the README must warn against setting FORWARDED_ALLOW_IPS to *"
+    )
