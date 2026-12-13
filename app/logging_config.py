@@ -31,3 +31,9 @@ def configure_logging() -> None:
     root.handlers = [handler]
     for name in QUIET_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
+    # uvicorn's access line prints the client address first — behind a
+    # trusted proxy (see app.main) that is every visitor's real
+    # address, and the app must not log client addresses. Held at
+    # WARNING whatever LOG_LEVEL says, so no access line is ever
+    # written.
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)

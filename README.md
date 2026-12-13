@@ -141,6 +141,19 @@ needs two repo secrets under **Settings → Secrets and variables →
 Actions**: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub
 access token, not your account password).
 
+### Behind a reverse proxy
+
+In production the app runs behind a reverse proxy, so every request
+reaches uvicorn from the proxy's address. Set `FORWARDED_ALLOW_IPS` to
+the reverse proxy's address only: the app then trusts that proxy's
+`X-Forwarded-For` header and rate-limits each real visitor separately,
+instead of every visitor sharing one bucket under the proxy's address.
+The default (`127.0.0.1`) is uvicorn's own default. Never set
+`FORWARDED_ALLOW_IPS` to `*` — that would let any visitor spoof
+`X-Forwarded-For` and reset their own rate-limit bucket. For the same
+privacy reason the app never logs client addresses: uvicorn's access
+log is held back, so no visitor's address is ever written.
+
 ## 🔌 API
 
 **Deterministic only** — structured profile in, determinations out.
