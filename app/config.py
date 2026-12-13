@@ -76,7 +76,11 @@ RATE_LIMIT_SCREEN: str = config("RATE_LIMIT_SCREEN", default="10/minute")
 # real visitor instead of the reverse proxy's address. Set this to the
 # reverse proxy's address only, never "*": with "*", any visitor can
 # spoof X-Forwarded-For and reset their own rate-limit bucket. The
-# default matches uvicorn's own default for this setting.
+# listed proxy must also set X-Forwarded-For itself rather than
+# forwarding client-supplied entries (Traefik's default trusts only
+# loopback peers), or a visitor could influence the key just as much
+# as with "*". The default matches uvicorn's own default for this
+# setting.
 FORWARDED_ALLOW_IPS: str = config("FORWARDED_ALLOW_IPS", default="127.0.0.1")
 
 # Controls verbosity of app.* loggers (see app.logging_config). INFO
