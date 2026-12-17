@@ -207,6 +207,13 @@ SNAP_SHELTER_DEDUCTION_CAP = _SNAP.shelter_deduction_cap
 # unchanged for FY2027.
 SNAP_MEDICAL_EXPENSE_FLOOR = 35
 
+# An elderly/disabled household's estimated net income is reported as
+# "likely ineligible" only past this multiple of the net limit. Policy
+# has no hard ceiling (the medical and shelter deductions are uncapped
+# for these households), so this is a screening judgment call: closer
+# than this, the unestimated deductions could still decide it.
+SNAP_ELDERLY_CEILING_MULTIPLE = 2
+
 # Federal asset limits: general, and for a household with an elderly
 # (60+) or disabled member.
 SNAP_ASSET_LIMIT_GENERAL = _SNAP.asset_limit_general

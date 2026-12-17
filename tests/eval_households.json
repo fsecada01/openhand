@@ -40,7 +40,7 @@
         "state": "NY", "household_size": 4,
         "monthly_gross_income": 6000, "monthly_earned_income": 6000,
         "num_children": 2, "filing_status": "married_joint",
-        "adult_age": 40
+        "has_elderly_or_disabled": false, "adult_age": 40
       },
       "expected": {
         "snap": "likely_ineligible",
@@ -115,7 +115,8 @@
       "profile": {
         "state": "MI", "household_size": 2,
         "monthly_gross_income": 2600, "monthly_earned_income": 2600,
-        "is_pregnant": true, "adult_age": 26
+        "is_pregnant": true, "adult_age": 26,
+        "has_elderly_or_disabled": false
       },
       "expected": {
         "snap": "likely_ineligible",
