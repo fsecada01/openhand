@@ -6,7 +6,6 @@ the tax year whose return the household will file next.
 
 from app.engine import thresholds as t
 from app.schemas import (
-    BusinessStructure,
     Determination,
     FilingStatus,
     HouseholdProfile,
@@ -51,7 +50,7 @@ def half_self_employment_tax(profile: HouseholdProfile) -> float:
     S-Corp owner's W-2 wages carry payroll tax, not self-employment
     tax, and K-1 distributions carry neither).
     """
-    if profile.business_structure == BusinessStructure.s_corp:
+    if profile.uses_s_corp_income:
         return 0.0
     net_monthly = profile.self_employment_net_monthly
     if net_monthly is None:

@@ -11,13 +11,17 @@ applies only in the handful of states confirmed to still enforce it
 treated as if the test doesn't bind, since state-specific BBCE asset
 limits aren't sourced here. When shelter/dependent-care/medical facts aren't
 volunteered, a failed net test is reported as undetermined rather than
-ineligible, since those deductions could plausibly flip the result.
+ineligible, since those deductions could plausibly flip the result. The
+one exception is an elderly/disabled household whose estimated net
+income is more than SNAP_ELDERLY_CEILING_MULTIPLE times the net limit:
+policy has no hard ceiling, so that cutoff is a screening judgment call.
 
 Three facts can be unstated, and each is handled rather than guessed:
 the elderly/disabled flag (a "no" from an unasked question must not
 produce a firm ineligible), how much income is earned (it decides
-whether the 20% deduction applies), and, via the profile, whether an
-S-Corp owner is self-employed.
+whether the 20% deduction applies, including an S-Corp owner's W-2
+wages), and, via the profile, whether an S-Corp owner is
+self-employed.
 """
 
 from app.engine import thresholds as t
@@ -80,9 +84,10 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
     who said they aren't self-employed is not treated as an S-Corp
     owner (see `HouseholdProfile.uses_s_corp_income`).
 
-    The last element is True only on the plain-income path when no
-    earned figure was stated: `profile.earned` then assumes all income
-    is earned, which may overstate the 20% deduction.
+    The last element is True when no earned figure was stated (the
+    plain-income path with no `monthly_earned_income`, or an S-Corp
+    owner with no W-2 wages): all income is assumed earned, which may
+    overstate the 20% deduction.
     """
     self_employed_net = profile.self_employment_net_monthly
     is_s_corp = profile.uses_s_corp_income
@@ -93,11 +98,13 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
     ):
         return self_employed_net, self_employed_net, False
     if is_s_corp:
-        return (
-            profile.magi_income_monthly,
-            profile.eitc_earned_income_monthly,
-            False,
-        )
+        income = profile.magi_income_monthly
+        wages = profile.monthly_w2_wages_from_business
+        if wages is None:
+            # Unstated W-2 wages are not $0: assume all of it is earned
+            # and let the two-reading check test the opposite.
+            return income, income, True
+        return income, profile.eitc_earned_income_monthly, False
     return (
         profile.monthly_gross_income,
         profile.earned,
@@ -362,7 +369,7 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
             ],
         )
 
-    flag = profile.has_elderly_or_disabled
+    flag = profile.snap_elderly_or_disabled
     if flag is not None:
         return _screen_known(profile, year, flag)
 

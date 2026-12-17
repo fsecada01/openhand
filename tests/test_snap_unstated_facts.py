@@ -6,11 +6,12 @@ income, the S-Corp path, SSDI, and the elderly/disabled ceiling.
 
 import datetime
 
-from app.engine import evaluate
+from app.engine import eitc, evaluate
 from app.schemas import (
     BusinessStructure,
     HouseholdProfile,
     IntakeExtraction,
+    IntakeFacts,
     Status,
     SupplementalFacts,
 )
@@ -22,6 +23,12 @@ def snap(intake, sup=None):
     p = IntakeExtraction(**intake).to_profile(SupplementalFacts(**(sup or {})))
     d = next(d for d in evaluate(p, AS_OF) if d.program == "snap")
     return d
+
+
+def snap_status(profile):
+    return next(
+        d for d in evaluate(profile, AS_OF) if d.program == "snap"
+    ).status
 
 
 def oh(income, **kw):
@@ -91,7 +98,22 @@ def test_ssdi_overrides_a_contradicting_no():
     p = HouseholdProfile(
         **oh(1_800), receives_ssdi=True, has_elderly_or_disabled=False
     )
-    assert p.has_elderly_or_disabled is True
+    assert p.snap_elderly_or_disabled is True
+
+
+def test_ssdi_is_not_stored_as_a_stated_fact():
+    p = HouseholdProfile(**oh(1_800), receives_ssdi=True)
+    assert p.has_elderly_or_disabled is None
+
+
+def test_correcting_ssdi_in_a_later_round_undoes_the_disability():
+    first = HouseholdProfile(
+        **oh(2_000, monthly_earned_income=0), receives_ssdi=True
+    )
+    later = first.updated_with(IntakeFacts(receives_ssdi=False))
+    assert later.snap_elderly_or_disabled is None
+    fresh = HouseholdProfile(**oh(2_000, monthly_earned_income=0))
+    assert snap_status(later) == snap_status(fresh)
 
 
 def test_self_described_disability_is_not_auto_flipped_or_screened_no():
@@ -163,6 +185,62 @@ def test_s_corp_with_unmentioned_self_employment_still_uses_s_corp_wages():
 def test_s_corp_with_self_employed_true_uses_s_corp_wages():
     d = snap(oh(2_000), {**S_CORP, "is_self_employed": True})
     assert d.status == Status.likely_eligible
+
+
+def test_s_corp_with_unstated_wages_is_not_a_firm_no_under_the_ceiling():
+    # Wages unstated are not $0: with them stated as all earned the
+    # household is undetermined, so the ceiling must not decide it.
+    kw = {"has_elderly_or_disabled": True, "monthly_gross_income": 2_900}
+    d = snap(
+        {"state": "NY", "household_size": 1, **kw},
+        {"is_self_employed": True, "business_structure": "s_corp"},
+    )
+    assert d.status == Status.possibly_eligible
+    stated = snap(
+        {"state": "NY", "household_size": 1, **kw},
+        {
+            "is_self_employed": True,
+            "business_structure": "s_corp",
+            "monthly_w2_wages_from_business": 2_900,
+        },
+    )
+    assert stated.status == Status.undetermined
+
+
+def test_s_corp_with_stated_zero_wages_still_gets_no_earned_deduction():
+    d = snap(
+        {
+            "state": "NY",
+            "household_size": 1,
+            "monthly_gross_income": 2_900,
+            "has_elderly_or_disabled": True,
+        },
+        {
+            "is_self_employed": True,
+            "business_structure": "s_corp",
+            "monthly_w2_wages_from_business": 0,
+            "monthly_k1_distributions": 2_900,
+        },
+    )
+    assert d.status == Status.likely_ineligible
+
+
+def test_half_se_tax_agrees_with_the_s_corp_rule():
+    base = {
+        "state": "TX",
+        "household_size": 2,
+        "monthly_gross_income": 3_000,
+        "num_children": 1,
+        "business_structure": BusinessStructure.s_corp,
+        "monthly_gross_receipts": 3_000,
+        "monthly_business_expenses": 0,
+    }
+    said_no = HouseholdProfile(**base, is_self_employed=False)
+    owner = HouseholdProfile(**base, is_self_employed=True)
+    assert not said_no.uses_s_corp_income
+    assert eitc.half_self_employment_tax(said_no) > 0
+    assert owner.uses_s_corp_income
+    assert eitc.half_self_employment_tax(owner) == 0
 
 
 def test_medicaid_and_eitc_helpers_skip_s_corp_when_not_self_employed():

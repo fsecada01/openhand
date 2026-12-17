@@ -7,7 +7,7 @@ model can report what it could NOT find instead of guessing.
 
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 REQUIRED_FIELDS = ("state", "household_size", "monthly_gross_income")
 
@@ -43,7 +43,8 @@ class HouseholdProfile(BaseModel):
     filing_status: FilingStatus = FilingStatus.single
     # None means "never asked / not stated", which is different from an
     # explicit False: SNAP must not give a firm "no" off an unasked
-    # question (see app.engine.snap). Receiving SSDI sets it to True.
+    # question (see app.engine.snap). SNAP reads it through
+    # `snap_elderly_or_disabled`, which adds the SSDI rule.
     has_elderly_or_disabled: bool | None = None
     is_pregnant: bool = False
     adult_age: int | None = Field(default=None, ge=0, le=130)
@@ -79,13 +80,19 @@ class HouseholdProfile(BaseModel):
     monthly_w2_wages_from_business: float | None = Field(default=None, ge=0)
     monthly_k1_distributions: float | None = Field(default=None, ge=0)
 
-    @model_validator(mode="after")
-    def _ssdi_means_disabled(self) -> "HouseholdProfile":
-        # SNAP counts SSDI receipt as disability (7 CFR 271.2), so it
-        # overrides a missing or contradicting combined flag.
-        if self.receives_ssdi and self.has_elderly_or_disabled is not True:
-            self.has_elderly_or_disabled = True
-        return self
+    @property
+    def snap_elderly_or_disabled(self) -> bool | None:
+        """The elderly/disabled answer SNAP should screen on.
+
+        SNAP counts SSDI receipt as disability (7 CFR 271.2), so it
+        overrides a missing or contradicting combined flag. Resolved at
+        read time rather than stored: a stored value would be carried
+        into later rounds as if the household had stated it, and could
+        not be undone when `receives_ssdi` is corrected.
+        """
+        if self.receives_ssdi:
+            return True
+        return self.has_elderly_or_disabled
 
     @property
     def uses_s_corp_income(self) -> bool:
