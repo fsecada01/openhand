@@ -80,9 +80,12 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
     MAGI-style total (W-2 wages + K-1 distributions) Medicaid uses
     for the income tests — that's the actual money reaching the
     household. Only the W-2 wages count toward the 20% earned-income
-    deduction, since K-1 distributions aren't earned income. An owner
-    who said they aren't self-employed is not treated as an S-Corp
-    owner (see `HouseholdProfile.uses_s_corp_income`).
+    deduction, since K-1 distributions aren't earned income. A
+    never-mentioned `is_self_employed` (None) doesn't rule a household
+    out of either business-income path — only an explicit False does,
+    matching `HouseholdProfile.uses_s_corp_income` — so stated net
+    receipts aren't screened as gross receipts the way Medicaid/EITC
+    screen them.
 
     The last element is True when no earned figure was stated (the
     plain-income path with no `monthly_earned_income`, or an S-Corp
@@ -92,7 +95,7 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
     self_employed_net = profile.self_employment_net_monthly
     is_s_corp = profile.uses_s_corp_income
     if (
-        profile.is_self_employed
+        profile.is_self_employed is not False
         and not is_s_corp
         and self_employed_net is not None
     ):
@@ -398,9 +401,30 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
             "benefits, you may still qualify under different rules "
             "(no gross income test, and medical costs count)."
         )
+    # The general reading here is firm-ineligible on the general asset
+    # limit whenever it failed on assets at all (that check runs first
+    # and returns immediately). Elderly/disabled households face the
+    # higher limit — and provably pass it, since the elderly reading
+    # above isn't ineligible — so don't assert the general limit.
+    if (
+        profile.state in t.SNAP_ASSET_TEST_STATES
+        and profile.liquid_assets is not None
+        and profile.liquid_assets > year.asset_limit_general
+    ):
+        base_reasons = [
+            f"{profile.state} still applies SNAP's federal asset "
+            f"limit. Countable cash and bank balances "
+            f"${profile.liquid_assets:,.0f} are above the "
+            f"${year.asset_limit_general:,} limit for households "
+            f"without an elderly or disabled member, but within the "
+            f"${year.asset_limit_elderly_disabled:,} limit if your "
+            "household has one."
+        ]
+    else:
+        base_reasons = list(general.reasons)
     return _screen_det(
         year,
         Status.possibly_eligible,
-        [*general.reasons, note],
+        [*base_reasons, note],
         elderly.estimated_benefit,
     )
