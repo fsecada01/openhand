@@ -385,7 +385,19 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
         return general
     elderly = _screen_known(profile, year, True)
     if elderly.status == Status.likely_ineligible:
-        return general
+        # Both readings are firm-ineligible, so the "no" stands — but
+        # the ground it states has to bind. The general reading's
+        # grounds (the gross test, or the general asset limit) don't
+        # apply to a household with a 60+/disabled member, so state
+        # the elderly reading's ground instead — unless the assets
+        # clear the elderly limit too, where both readings fail on
+        # assets and the general reason tells the same story.
+        assets_fail_under_both = (
+            profile.state in t.SNAP_ASSET_TEST_STATES
+            and profile.liquid_assets is not None
+            and profile.liquid_assets > year.asset_limit_elderly_disabled
+        )
+        return general if assets_fail_under_both else elderly
     if profile.has_disability:
         note = (
             "You mentioned a disability. SNAP counts someone as "
@@ -421,7 +433,23 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
             "household has one."
         ]
     else:
-        base_reasons = list(general.reasons)
+        # The general reading is firm-ineligible here only via the
+        # gross test (an asset failure takes the branch above), and
+        # households with an elderly or disabled member skip that
+        # test — so state where the income stands relative to the
+        # limit that doesn't apply to them, rather than reusing the
+        # flat gross-limit reason under a "may still qualify" status.
+        income, _, _ = _income_basis(profile)
+        size = profile.household_size
+        gross_limit = t.snap_limit(
+            year.gross_monthly, year.gross_each_additional, size
+        )
+        income_text, gross_text = _money_pair(income, gross_limit)
+        base_reasons = [
+            f"Monthly income {income_text} is above the {gross_text} "
+            "gross limit (130% of poverty) for households without an "
+            "elderly or disabled member."
+        ]
     return _screen_det(
         year,
         Status.possibly_eligible,
