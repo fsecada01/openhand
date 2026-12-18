@@ -23,6 +23,7 @@ import argparse
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 # Make `app` importable when run as `python scripts/...`.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -129,7 +130,7 @@ class Spy:
     mentioned" stories. Counting errors here keeps that from hiding.
     """
 
-    real: object
+    real: Any
     calls: int = 0
     errors: list[str] = field(default_factory=list)
 
@@ -152,9 +153,7 @@ def _label(value: bool | None | str) -> str:
     return "null" if value is None else str(value).lower()
 
 
-def run_story(
-    story: Story, spy_factory
-) -> tuple[dict, list[str], list[str]]:
+def run_story(story: Story, spy_factory) -> tuple[dict, list[str], list[str]]:
     """Run intake + supplemental once.
 
     Returns (values, api_errors, missing_required), where `values`
@@ -179,7 +178,7 @@ def run_story(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--runs", type=int, default=2, help="runs per story")
     args = parser.parse_args()
     if args.runs < 1:
@@ -221,7 +220,15 @@ def main() -> int:
                 api_failures += 1
                 for name, expected in story.expected.items():
                     rows.append(
-                        (story, run, name, expected, "—", [type(exc).__name__], [])
+                        (
+                            story,
+                            run,
+                            name,
+                            expected,
+                            "—",
+                            [type(exc).__name__],
+                            [],
+                        )
                     )
                 continue
             api_failures += len(errors)

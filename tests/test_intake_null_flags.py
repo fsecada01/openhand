@@ -12,6 +12,7 @@ live calls and is deliberately not part of this suite.
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -28,7 +29,7 @@ BASE = {"state": "OH", "household_size": 3, "monthly_gross_income": 2000}
 def _client_returning(by_schema):
     """Fake client whose `messages.parse` answers per output schema."""
 
-    def parse(**kwargs):
+    def parse(**kwargs: Any):
         return SimpleNamespace(parsed_output=by_schema[kwargs["output_format"]])
 
     return SimpleNamespace(messages=SimpleNamespace(parse=parse))
@@ -93,7 +94,7 @@ def test_to_profile_without_supplemental_leaves_self_employed_none():
 def test_supplemental_failure_degrades_to_unstated(monkeypatch):
     """An API error must read as "not stated", never as a stated no."""
 
-    def boom(**kwargs):
+    def boom(**_kwargs: Any):
         raise RuntimeError("overloaded")
 
     client = SimpleNamespace(messages=SimpleNamespace(parse=boom))
