@@ -219,7 +219,9 @@ def test_s_corp_with_unstated_wages_is_not_a_firm_no_under_the_ceiling():
         {"state": "NY", "household_size": 1, **kw},
         {"is_self_employed": True, "business_structure": "s_corp"},
     )
-    assert d.status == Status.possibly_eligible
+    # The readings are undetermined (all earned) and ceiling-ineligible
+    # (none earned); the collapse reports the former, not a firm no.
+    assert d.status == Status.undetermined
     stated = snap(
         {"state": "NY", "household_size": 1, **kw},
         {
@@ -247,6 +249,75 @@ def test_s_corp_with_stated_zero_wages_still_gets_no_earned_deduction():
         },
     )
     assert d.status == Status.likely_ineligible
+
+
+def test_s_corp_owner_who_stated_earned_income_is_not_asked_again():
+    """Wages and distributions unstated, but earned income was stated.
+
+    The plain-income path takes the stated figure at face value; the
+    S-Corp path must too, not hedge on how much is from work.
+    """
+
+    def status(**kw):
+        return snap(
+            oh(1_700, has_elderly_or_disabled=False, **kw),
+            {"business_structure": "s_corp"},
+        )
+
+    all_earned = status(monthly_earned_income=1_700)
+    assert all_earned.status == Status.likely_eligible
+    assert not any("from work" in r for r in all_earned.reasons)
+    none_earned = status(monthly_earned_income=0)
+    # $1,700 less the $217 standard deduction is $1,483 against $1,330.
+    assert none_earned.status == Status.possibly_eligible
+    assert not any("from work" in r for r in none_earned.reasons)
+    unstated = status()
+    assert unstated.status == Status.possibly_eligible
+    assert any("from work" in r for r in unstated.reasons)
+
+
+def test_s_corp_with_only_distributions_takes_no_earned_deduction():
+    """K-1 distributions aren't earned income, so no 20% deduction.
+
+    $1,500 of distributions, nothing else: net is $1,500 less the
+    $217 standard deduction, $1,283. Treating it all as earned showed
+    $983.
+    """
+    d = snap(
+        {
+            "state": "CA",
+            "household_size": 1,
+            "monthly_gross_income": 4_000,
+            "has_elderly_or_disabled": False,
+        },
+        {"business_structure": "s_corp", "monthly_k1_distributions": 1_500},
+    )
+    assert d.status == Status.likely_eligible
+    text = " ".join(d.reasons)
+    assert "$1,283" in text
+    assert "$983" not in text
+
+
+def test_s_corp_with_only_distributions_flips_at_the_right_net_limit():
+    # Net limit for 1 is $1,330, so distributions of $1,547 or less pass
+    # on net income with no earned deduction. Above that, undisclosed
+    # shelter costs could still bring net under the limit, so it is a
+    # "maybe" until the gross limit ($1,729) is passed.
+    def status(k1):
+        return snap(
+            {
+                "state": "CA",
+                "household_size": 1,
+                "monthly_gross_income": 4_000,
+                "has_elderly_or_disabled": False,
+            },
+            {"business_structure": "s_corp", "monthly_k1_distributions": k1},
+        ).status
+
+    assert status(1_547) == Status.likely_eligible
+    assert status(1_548) == Status.possibly_eligible
+    assert status(1_729) == Status.possibly_eligible
+    assert status(1_730) == Status.likely_ineligible
 
 
 def test_half_se_tax_agrees_with_the_s_corp_rule():
@@ -281,6 +352,74 @@ def test_medicaid_and_eitc_helpers_skip_s_corp_when_not_self_employed():
     assert said_no.eitc_earned_income_monthly == 2_000
     assert never.magi_income_monthly == 800
     assert never.eitc_earned_income_monthly == 800
+
+
+# --- two-reading collapse never beats either reading ---------------------
+
+
+def test_collapse_for_elderly_with_neither_reading_eligible_is_undetermined():
+    """Earned 3000 is undetermined, earned 0 is over the 2x ceiling.
+
+    An SSDI-only household that didn't say how much is from work must
+    not be reported above both of those readings.
+    """
+    d = snap(oh(3_000, receives_ssdi=True))
+    assert d.status == Status.undetermined
+    assert d.estimated_benefit is None
+    stated_all = snap(
+        oh(3_000, receives_ssdi=True, monthly_earned_income=3_000)
+    )
+    assert stated_all.status == Status.undetermined
+    stated_none = snap(oh(3_000, receives_ssdi=True, monthly_earned_income=0))
+    assert stated_none.status == Status.likely_ineligible
+
+
+def test_collapse_keeps_possibly_eligible_when_one_reading_is_eligible():
+    # Gross 1,900 for 1 in CA: all earned is likely_eligible, none
+    # earned is undetermined. That is a real "maybe", so it stays one.
+    d = snap(
+        {
+            "state": "CA",
+            "household_size": 1,
+            "monthly_gross_income": 1_900,
+            "has_elderly_or_disabled": True,
+        }
+    )
+    assert d.status == Status.possibly_eligible
+
+
+# --- explicit "not self-employed" on an S-Corp profile -------------------
+
+
+def test_s_corp_owner_saying_not_self_employed_uses_receipts_for_tax():
+    """Pins current behavior; it is a design call, not an endorsement.
+
+    With `is_self_employed=False` the profile is no longer an S-Corp
+    owner (#82), so Medicaid MAGI and EITC read stated receipts as a
+    sole proprietor's net profit and EITC takes half the SE tax. An
+    unset or True flag keeps the S-Corp wages. The combination is
+    contradictory (an S-Corp owner who isn't self-employed, with
+    sole-proprietor receipts), so change this test together with the
+    rule if that call changes (see #85).
+    """
+    base = {
+        "state": "CA",
+        "household_size": 2,
+        "monthly_gross_income": 3_000,
+        "business_structure": BusinessStructure.s_corp,
+        "monthly_w2_wages_from_business": 3_000,
+        "monthly_gross_receipts": 500,
+        "monthly_business_expenses": 0,
+    }
+    said_no = HouseholdProfile(**base, is_self_employed=False)
+    assert said_no.magi_income_monthly == 500
+    assert said_no.eitc_earned_income_monthly == 500
+    assert eitc.half_self_employment_tax(said_no) > 0
+    for flag in (None, True):
+        owner = HouseholdProfile(**base, is_self_employed=flag)
+        assert owner.magi_income_monthly == 3_000
+        assert owner.eitc_earned_income_monthly == 3_000
+        assert eitc.half_self_employment_tax(owner) == 0
 
 
 # --- elderly/disabled far above the limit (#83) --------------------------

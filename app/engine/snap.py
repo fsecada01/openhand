@@ -94,8 +94,11 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
 
     The last element is True when no earned figure was stated (the
     plain-income path with no `monthly_earned_income`, or an S-Corp
-    owner with no W-2 wages): all income is assumed earned, which may
-    overstate the 20% deduction.
+    owner who stated neither W-2 wages, distributions nor an earned
+    figure): all income is assumed earned, which may overstate the 20%
+    deduction. An
+    S-Corp owner who stated distributions but no wages has no earned
+    income in the figure at all.
     """
     self_employed_net = profile.self_employment_net_monthly
     is_s_corp = profile.uses_s_corp_income
@@ -108,10 +111,18 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
     if is_s_corp:
         income = profile.magi_income_monthly
         wages = profile.monthly_w2_wages_from_business
+        if wages is None and profile.monthly_k1_distributions is not None:
+            # Only distributions were stated, and `income` is just that
+            # figure (no wages are in it), so none of it is earned.
+            return income, 0.0, False
         if wages is None:
-            # Unstated W-2 wages are not $0: assume all of it is earned
-            # and let the two-reading check test the opposite.
-            return income, income, True
+            # Neither wages nor distributions stated: `income` is the
+            # stated total. If the household stated how much of it is
+            # earned, use that, the way the plain-income path does. If
+            # not, unstated W-2 wages are not $0: assume all of it is
+            # earned and let the two-reading check test the opposite.
+            earned = min(profile.earned, income)
+            return income, earned, profile.monthly_earned_income is None
         return income, profile.eitc_earned_income_monthly, False
     return (
         profile.monthly_gross_income,
@@ -343,9 +354,19 @@ def _screen_known(
     net_limit = t.snap_limit(year.net_monthly, year.net_each_additional, size)
     all_text, limit_text = _money_pair(est_net, net_limit)
     none_text, _ = _money_pair(est_net_none, net_limit)
+    # An elderly/disabled reading never returns possibly_eligible, and
+    # one with neither reading firmly eligible is, at best, the same
+    # "can't tell" the engine reports for any such household over the
+    # net limit. Don't let the collapse raise it above either reading.
+    firmly_eligible = Status.likely_eligible in (det.status, det_none.status)
+    status = (
+        Status.undetermined
+        if elderly and not firmly_eligible
+        else Status.possibly_eligible
+    )
     return _screen_det(
         year,
-        Status.possibly_eligible,
+        status,
         [
             "Your result depends on how much of your income comes "
             "from a job. Wages get a 20% deduction that pensions, "
