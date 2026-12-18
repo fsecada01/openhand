@@ -1012,3 +1012,66 @@ def test_about_page_says_what_is_kept_and_what_leaves():
     assert "how many checks are run each day" in text
     assert "within 30 days" in text
     assert "never your words" in text
+
+
+# --- carried profile versioning (round 4) ---------------------------------
+
+
+def test_carry_from_before_the_flags_defaulted_to_unstated_reads_unstated():
+    """A carry written when the flags defaulted to false has false for
+    both whether or not anyone answered. Reading those as answers
+    would keep the firm "no" the unstated-flag fix removed."""
+    from app.routers.screen import _parse_carried_profile
+
+    legacy = (
+        '{"state":"OH","household_size":1,"monthly_gross_income":3000,'
+        '"has_elderly_or_disabled":false,"is_self_employed":false}'
+    )
+    p = _parse_carried_profile(legacy)
+    assert p is not None
+    assert p.has_elderly_or_disabled is None
+    assert p.is_self_employed is None
+
+
+def test_legacy_carry_keeps_a_stated_true():
+    from app.routers.screen import _parse_carried_profile
+
+    legacy = (
+        '{"state":"OH","household_size":1,"monthly_gross_income":3000,'
+        '"has_elderly_or_disabled":true,"is_self_employed":true}'
+    )
+    p = _parse_carried_profile(legacy)
+    assert p.has_elderly_or_disabled is True
+    assert p.is_self_employed is True
+
+
+def test_current_carry_keeps_a_stated_false_and_an_unstated_none():
+    from app.routers.screen import (
+        _dump_carried_profile,
+        _parse_carried_profile,
+    )
+    from app.schemas import HouseholdProfile
+
+    said_no = HouseholdProfile(
+        state="OH",
+        household_size=1,
+        monthly_gross_income=3000,
+        has_elderly_or_disabled=False,
+        is_self_employed=False,
+    )
+    back = _parse_carried_profile(_dump_carried_profile(said_no))
+    assert back == said_no
+
+    unstated = HouseholdProfile(
+        state="OH", household_size=1, monthly_gross_income=3000
+    )
+    back = _parse_carried_profile(_dump_carried_profile(unstated))
+    assert back == unstated
+    assert back.has_elderly_or_disabled is None
+
+
+def test_carry_that_is_not_an_object_is_ignored():
+    from app.routers.screen import _parse_carried_profile
+
+    assert _parse_carried_profile("[1, 2]") is None
+    assert _parse_carried_profile("not json") is None

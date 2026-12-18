@@ -63,7 +63,9 @@ def test_snap_limit_extends_past_8():
 
 
 def test_snap_gross_fail():
-    d = _screen_fy2027(profile(monthly_gross_income=2_000))
+    d = _screen_fy2027(
+        profile(monthly_gross_income=2_000, has_elderly_or_disabled=False)
+    )
     assert d.status == Status.likely_ineligible
 
 

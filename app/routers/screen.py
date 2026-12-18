@@ -1,5 +1,6 @@
 """Server-rendered screening flow (JinjaX components + HTMX)."""
 
+import json
 import logging
 import uuid
 from typing import Annotated
@@ -131,6 +132,25 @@ def _extract_or_alert(
         )
 
 
+# Bump when a HouseholdProfile default changes meaning. A carry without
+# this marker was written before `has_elderly_or_disabled` and
+# `is_self_employed` defaulted to "unstated" (None); back then every
+# dump wrote their default `false`, whether or not anyone answered.
+_CARRY_VERSION = 2
+_FLAGS_THAT_USED_TO_DEFAULT_FALSE = (
+    "has_elderly_or_disabled",
+    "is_self_employed",
+)
+
+
+def _dump_carried_profile(profile: HouseholdProfile) -> str:
+    """Serialize `profile` for the hidden field Results carries."""
+    return json.dumps(
+        {**profile.model_dump(mode="json"), "carry_version": _CARRY_VERSION},
+        separators=(",", ":"),
+    )
+
+
 def _parse_carried_profile(profile_json: str) -> HouseholdProfile | None:
     """Parse the profile Results carried forward in a hidden field.
 
@@ -138,11 +158,24 @@ def _parse_carried_profile(profile_json: str) -> HouseholdProfile | None:
     input — any parse/validation failure (or an empty field, e.g. a
     report generated before profiles were carried) just returns None
     and the caller falls back to full re-extraction.
+
+    A carry from before `carry_version` existed has `false` for the two
+    flags that then defaulted to it. Those are not answers, so they are
+    dropped and read as unstated; a stated `true` is kept. The worst
+    that costs is a hedged SNAP result instead of a firm "no".
     """
     if not profile_json:
         return None
     try:
-        return HouseholdProfile.model_validate_json(profile_json)
+        data = json.loads(profile_json)
+        if not isinstance(data, dict):
+            raise ValueError("carried profile is not an object")
+        version = data.pop("carry_version", None)
+        if version != _CARRY_VERSION:
+            for flag in _FLAGS_THAT_USED_TO_DEFAULT_FALSE:
+                if data.get(flag) is False:
+                    del data[flag]
+        return HouseholdProfile.model_validate(data)
     except Exception:
         logger.warning("carried profile failed validation; ignoring")
         return None
@@ -390,7 +423,7 @@ def _phase2_refresh(
                 question=question,
                 search=question_search,
                 prior_narrative=combined,
-                profile_json=carried.model_dump_json(),
+                profile_json=_dump_carried_profile(carried),
                 round_num=round_num + 1,
                 offer_feedback=offer_feedback,
             )
@@ -494,7 +527,7 @@ def _render_report(
             determinations=determinations,
             resource_searches=resource_searches,
             prior_narrative=combined,
-            profile_json=profile.model_dump_json(),
+            profile_json=_dump_carried_profile(profile),
             round_num=round_num + 1,
             offer_feedback=offer_feedback,
         )

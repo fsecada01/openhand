@@ -41,7 +41,13 @@ class HouseholdProfile(BaseModel):
     monthly_earned_income: float | None = Field(default=None, ge=0)
     num_children: int = Field(default=0, ge=0)
     filing_status: FilingStatus = FilingStatus.single
-    has_elderly_or_disabled: bool = False
+    # None means "never asked / not stated", which is different from an
+    # explicit False: SNAP must not give a firm "no" off an unasked
+    # question (see app.engine.snap). SNAP reads it through
+    # `snap_elderly_or_disabled`, which adds the SSDI rule. That rule is
+    # SNAP's alone (7 CFR 271.2): other programs read this raw field,
+    # where None is falsy, and handle SSDI through `receives_ssdi`.
+    has_elderly_or_disabled: bool | None = None
     is_pregnant: bool = False
     adult_age: int | None = Field(default=None, ge=0, le=130)
     annual_investment_income: float | None = Field(default=None, ge=0)
@@ -67,12 +73,39 @@ class HouseholdProfile(BaseModel):
     is_veteran: bool = False
     monthly_dependent_care_cost: float | None = Field(default=None, ge=0)
     monthly_medical_expenses: float | None = Field(default=None, ge=0)
-    is_self_employed: bool = False
+    # None means "never mentioned"; only an explicit False rules out the
+    # S-Corp income path (see `uses_s_corp_income`).
+    is_self_employed: bool | None = None
     business_structure: BusinessStructure | None = None
     monthly_gross_receipts: float | None = Field(default=None, ge=0)
     monthly_business_expenses: float | None = Field(default=None, ge=0)
     monthly_w2_wages_from_business: float | None = Field(default=None, ge=0)
     monthly_k1_distributions: float | None = Field(default=None, ge=0)
+
+    @property
+    def snap_elderly_or_disabled(self) -> bool | None:
+        """The elderly/disabled answer SNAP should screen on.
+
+        SNAP counts SSDI receipt as disability (7 CFR 271.2), so it
+        overrides a missing or contradicting combined flag. Resolved at
+        read time rather than stored: a stored value would be carried
+        into later rounds as if the household had stated it, and could
+        not be undone when `receives_ssdi` is corrected.
+        """
+        if self.receives_ssdi:
+            return True
+        return self.has_elderly_or_disabled
+
+    @property
+    def uses_s_corp_income(self) -> bool:
+        """True for an S-Corp owner, unless they said they aren't
+        self-employed. A never-mentioned flag (None) doesn't rule the
+        S-Corp path out; an explicit False does.
+        """
+        return (
+            self.business_structure == BusinessStructure.s_corp
+            and self.is_self_employed is not False
+        )
 
     @property
     def earned(self) -> float:
@@ -106,7 +139,7 @@ class HouseholdProfile(BaseModel):
         toward MAGI. Sole proprietor/1099: net profit, not gross
         receipts. Anyone else: unchanged monthly_gross_income.
         """
-        if self.business_structure == BusinessStructure.s_corp and (
+        if self.uses_s_corp_income and (
             self.monthly_w2_wages_from_business is not None
             or self.monthly_k1_distributions is not None
         ):
@@ -126,7 +159,7 @@ class HouseholdProfile(BaseModel):
         Sole proprietor/1099: net profit, not gross receipts. Anyone
         else: unchanged `.earned`.
         """
-        if self.business_structure == BusinessStructure.s_corp:
+        if self.uses_s_corp_income:
             return self.monthly_w2_wages_from_business or 0
         if self.self_employment_net_monthly is not None:
             return self.self_employment_net_monthly
@@ -357,7 +390,7 @@ class IntakeExtraction(IntakeFacts):
             monthly_earned_income=self.monthly_earned_income,
             num_children=self.num_children or 0,
             filing_status=self.filing_status or FilingStatus.single,
-            has_elderly_or_disabled=bool(self.has_elderly_or_disabled),
+            has_elderly_or_disabled=self.has_elderly_or_disabled,
             is_pregnant=bool(self.is_pregnant),
             adult_age=self.adult_age,
             annual_investment_income=self.annual_investment_income,

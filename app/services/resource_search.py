@@ -3,7 +3,9 @@ federal screen matched poorly.
 
 Explicitly out of scope for the "engine decides" rule — this never
 touches eligibility status. For each determination that is
-`likely_ineligible` or `undetermined` (plus a standing veteran-benefits
+`likely_ineligible` or `undetermined`, or a SNAP result of
+`possibly_eligible` (food help should not wait on an application),
+plus a standing veteran-benefits
 pair when the household reports veteran status, since no VA program is
 screened by the engine), it runs two searches: one for other state
 assistance programs, and one for local mutual aid networks, charities,
@@ -42,6 +44,16 @@ logger = logging.getLogger(__name__)
 MAX_PROGRAMS = 3
 MAX_RESULTS_PER_PROGRAM = 3
 POOR_MATCH_STATUSES = {Status.likely_ineligible, Status.undetermined}
+# A hedged SNAP result still gets the food searches: "possibly eligible"
+# means the household may qualify, not that it is fed in the meantime.
+# Other programs' `possibly_eligible` keeps its current meaning.
+FOOD_PROGRAM = "snap"
+
+
+def _is_poor_match(d: Determination) -> bool:
+    return d.status in POOR_MATCH_STATUSES or (
+        d.program == FOOD_PROGRAM and d.status == Status.possibly_eligible
+    )
 
 
 class TavilyNotConfiguredError(RuntimeError):
@@ -64,9 +76,9 @@ def search_for_gaps(
     except TavilyNotConfiguredError:
         return []
 
-    poor_matches = [
-        d for d in determinations if d.status in POOR_MATCH_STATUSES
-    ][:MAX_PROGRAMS]
+    poor_matches = [d for d in determinations if _is_poor_match(d)][
+        :MAX_PROGRAMS
+    ]
 
     queries: list[tuple[str, str]] = []
     for d in poor_matches:

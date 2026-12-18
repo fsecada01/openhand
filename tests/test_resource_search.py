@@ -94,6 +94,43 @@ def test_search_for_gaps_skips_likely_eligible_determinations(monkeypatch):
     assert fake.queries == []
 
 
+def _det(program: str, name: str, status: Status) -> Determination:
+    return Determination(
+        program=program,
+        program_name=name,
+        status=status,
+        reasons=[],
+        apply_url="https://example.com/apply",
+        data_vintage="2026",
+        source_url="https://example.com/source",
+    )
+
+
+def test_hedged_snap_result_still_gets_the_food_searches(monkeypatch):
+    fake = FakeTavilyClient()
+    monkeypatch.setattr(resource_search, "_get_client", lambda: fake)
+
+    searches = resource_search.search_for_gaps(
+        _profile(), [_det("snap", "SNAP", Status.possibly_eligible)]
+    )
+
+    labels = [s.program_name for s in searches]
+    assert labels == ["SNAP", "SNAP — mutual aid & private assistance"]
+
+
+def test_possibly_eligible_for_other_programs_is_left_alone(monkeypatch):
+    fake = FakeTavilyClient()
+    monkeypatch.setattr(resource_search, "_get_client", lambda: fake)
+
+    searches = resource_search.search_for_gaps(
+        _profile(),
+        [_det("medicaid", "Medicaid", Status.possibly_eligible)],
+    )
+
+    assert searches == []
+    assert fake.queries == []
+
+
 def test_search_for_gaps_returns_empty_without_api_key(monkeypatch):
     monkeypatch.setattr(
         resource_search,

@@ -49,8 +49,9 @@ def test_us_today_never_runs_ahead_of_us_clocks(monkeypatch):
 def test_snap_table_selected_by_date():
     # $1,700 gross is over the FY2026 1-person limit (1,696) but under
     # FY2027 (1,729).
-    old = by_program(evaluate(profile(), as_of=FY2026_DATE))["snap"]
-    new = by_program(evaluate(profile(), as_of=FY2027_DATE))["snap"]
+    kw = {"has_elderly_or_disabled": False}
+    old = by_program(evaluate(profile(**kw), as_of=FY2026_DATE))["snap"]
+    new = by_program(evaluate(profile(**kw), as_of=FY2027_DATE))["snap"]
     assert old.status == Status.likely_ineligible
     assert new.status == Status.likely_eligible
     assert "FY2026" in old.data_vintage
