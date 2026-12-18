@@ -41,6 +41,11 @@ Rules:
 - If self-employed, only fill business_structure/wages/distributions
   when the person's own words distinguish them — never infer an
   S-Corp from context alone.
+- monthly_gross_receipts is what the business took in before its
+  expenses, and monthly_business_expenses is what it spent. Report
+  them separately and never net one against the other; the household's
+  total income (gathered in an earlier step) already counts the
+  receipts at gross.
 - Never include names, phone numbers, or other identifying details in
   any output field.
 """

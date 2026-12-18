@@ -194,8 +194,9 @@ def test_unstated_self_employment_flag_does_not_drop_wages():
     """$3,000 of wages plus $500 of business receipts is not $500.
 
     7 CFR 273.11(a)(2)(i) adds net self-employment income to other
-    earned income. With the flag unstated the stated total stands, so
-    the household is judged on $3,500, above the CA limit for 3.
+    earned income. The $3,500 total already holds the $500 receipts,
+    with no expenses, so the household is judged on $3,000 plus $500
+    of net, above the CA limit for 3, whatever the flag says.
     """
     d = snap(
         {
@@ -321,6 +322,9 @@ def test_s_corp_with_only_distributions_flips_at_the_right_net_limit():
 
 
 def test_half_se_tax_agrees_with_the_s_corp_rule():
+    """Neither an S-Corp owner nor someone who said they aren't
+    self-employed owes self-employment tax on stated receipts.
+    """
     base = {
         "state": "TX",
         "household_size": 2,
@@ -333,7 +337,7 @@ def test_half_se_tax_agrees_with_the_s_corp_rule():
     said_no = HouseholdProfile(**base, is_self_employed=False)
     owner = HouseholdProfile(**base, is_self_employed=True)
     assert not said_no.uses_s_corp_income
-    assert eitc.half_self_employment_tax(said_no) > 0
+    assert eitc.half_self_employment_tax(said_no) == 0
     assert owner.uses_s_corp_income
     assert eitc.half_self_employment_tax(owner) == 0
 
@@ -391,34 +395,31 @@ def test_collapse_keeps_possibly_eligible_when_one_reading_is_eligible():
 # --- explicit "not self-employed" on an S-Corp profile -------------------
 
 
-def test_s_corp_owner_saying_not_self_employed_uses_receipts_for_tax():
-    """Pins current behavior; it is a design call, not an endorsement.
-
-    With `is_self_employed=False` the profile is no longer an S-Corp
-    owner (#82), so Medicaid MAGI and EITC read stated receipts as a
-    sole proprietor's net profit and EITC takes half the SE tax. An
-    unset or True flag keeps the S-Corp wages. The combination is
-    contradictory (an S-Corp owner who isn't self-employed, with
-    sole-proprietor receipts), so change this test together with the
-    rule if that call changes (see #85).
+def test_s_corp_owner_saying_not_self_employed_ignores_the_receipts():
+    """Settled in #85: an explicit "not self-employed" switches off
+    every business adjustment, so SNAP, Medicaid MAGI and EITC all read
+    the stated total, with no netting of expenses and no half of
+    self-employment tax. Before, Medicaid and EITC read the receipts as
+    a sole proprietor's net profit while SNAP read the stated total.
+    An unset or True flag keeps the S-Corp wages.
     """
     base = {
         "state": "CA",
         "household_size": 2,
         "monthly_gross_income": 3_000,
         "business_structure": BusinessStructure.s_corp,
-        "monthly_w2_wages_from_business": 3_000,
+        "monthly_w2_wages_from_business": 1_800,
         "monthly_gross_receipts": 500,
         "monthly_business_expenses": 0,
     }
     said_no = HouseholdProfile(**base, is_self_employed=False)
-    assert said_no.magi_income_monthly == 500
-    assert said_no.eitc_earned_income_monthly == 500
-    assert eitc.half_self_employment_tax(said_no) > 0
+    assert said_no.magi_income_monthly == 3_000
+    assert said_no.eitc_earned_income_monthly == 3_000
+    assert eitc.half_self_employment_tax(said_no) == 0
     for flag in (None, True):
         owner = HouseholdProfile(**base, is_self_employed=flag)
-        assert owner.magi_income_monthly == 3_000
-        assert owner.eitc_earned_income_monthly == 3_000
+        assert owner.magi_income_monthly == 1_800
+        assert owner.eitc_earned_income_monthly == 1_800
         assert eitc.half_self_employment_tax(owner) == 0
 
 

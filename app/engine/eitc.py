@@ -45,16 +45,21 @@ def estimate_credit(
 def half_self_employment_tax(profile: HouseholdProfile) -> float:
     """Annual deductible half of self-employment tax, or 0.
 
-    Applies where net profit stands in for earned income: gross
-    receipts were reported and the business isn't an S-Corp (an
-    S-Corp owner's W-2 wages carry payroll tax, not self-employment
-    tax, and K-1 distributions carry neither).
+    Applies where net profit counts as earned income: gross receipts
+    were reported, the business isn't an S-Corp (an S-Corp owner's W-2
+    wages carry payroll tax, not self-employment tax, and K-1
+    distributions carry neither), and the person didn't say they
+    aren't self-employed.
     """
     if profile.uses_s_corp_income:
         return 0.0
     net_monthly = profile.self_employment_net_monthly
     if net_monthly is None:
         return 0.0
+    # When the stated total is below the receipts only the total is
+    # counted (see `receipts_exceed_stated_total`), so the business
+    # can't be taxed on more than that.
+    net_monthly = min(net_monthly, profile.magi_income_monthly)
     net_earnings = net_monthly * 12 * t.SE_NET_EARNINGS_SHARE
     if net_earnings < t.SE_TAX_MIN_NET_EARNINGS:
         return 0.0
@@ -86,13 +91,82 @@ def _det(year: t.EitcYear, status, reasons, benefit=None):
 
 
 def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
-    # S-Corp: only W-2 wages count as earned income (K-1 distributions
-    # are explicitly excluded by the IRS). Sole proprietor/1099: net
-    # profit, not gross receipts. Everyone else: unchanged.
+    # S-Corp with wages or K-1 stated: only W-2 wages count as earned
+    # income (K-1 distributions are explicitly excluded by the IRS).
+    # Sole proprietor/1099: net profit ADDED to other earned income,
+    # not receipts and not instead of wages. Everyone else (including
+    # an S-Corp owner with neither stated): the stated figures.
     # Self-employed: net profit less the deductible half of
     # self-employment tax, for both earned income and AGI.
     se_deduction = half_self_employment_tax(profile)
-    annual_earned = profile.eitc_earned_income_monthly * 12 - se_deduction
+    det = _screen_on_earned(
+        profile,
+        year,
+        se_deduction,
+        profile.eitc_earned_income_monthly * 12 - se_deduction,
+    )
+    net = profile.self_employment_net_monthly
+    if profile.monthly_earned_income is not None or net is None:
+        return det
+    # A business is in the mix and no earned figure was stated, so
+    # `eitc_earned_income_monthly` above assumed ALL of the rest is
+    # earned. Wages count toward EITC earned income; SSDI and other
+    # unearned income don't. The opposite reading keeps only the
+    # business net, which is earned however the rest is read — the
+    # same two-reading hedge SNAP runs. The readings can agree on a
+    # status and still differ on the credit, so compare both.
+    floor = min(net, profile.eitc_earned_income_monthly)
+    alt = _screen_on_earned(
+        profile, year, se_deduction, floor * 12 - se_deduction
+    )
+    if (alt.status, alt.estimated_benefit) == (
+        det.status,
+        det.estimated_benefit,
+    ):
+        return det
+    # Neither reading is firm. Only call it "possibly" when at least
+    # one says the household may qualify (SNAP's collapse rule).
+    may_qualify = {Status.likely_eligible, Status.possibly_eligible}
+    status = (
+        Status.possibly_eligible
+        if may_qualify & {det.status, alt.status}
+        else Status.undetermined
+    )
+    kids = min(profile.num_children, 3)
+    bracket = year.brackets[kids]
+    is_mfj = profile.filing_status == FilingStatus.married_joint
+    annual = profile.magi_income_monthly * 12 - se_deduction
+
+    def credit(monthly_earned: float) -> str:
+        earned = monthly_earned * 12 - se_deduction
+        if earned <= 0:
+            return "no credit"
+        return f"about ${estimate_credit(bracket, earned, annual, is_mfj):,}"
+
+    return _det(
+        year,
+        status,
+        [
+            "Your result depends on how much of your income comes "
+            "from work. The EITC is built on earned income — wages "
+            "and business profit — while SSDI and other unearned "
+            "income don't count. If all of your income apart from "
+            f"the business is earned, the credit is "
+            f"{credit(profile.eitc_earned_income_monthly)}; if only "
+            f"the business profit is earned, it is {credit(floor)}.",
+            "Tell us how much of it is from work to firm this up.",
+        ],
+        det.estimated_benefit or alt.estimated_benefit,
+    )
+
+
+def _screen_on_earned(
+    profile: HouseholdProfile,
+    year: t.EitcYear,
+    se_deduction: float,
+    annual_earned: float,
+) -> Determination:
+    """The full screen on one reading of annual earned income."""
     if annual_earned <= 0:
         return _det(
             year,
@@ -120,9 +194,9 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
     limit = (
         bracket.completed_phaseout_mfj if is_mfj else bracket.completed_phaseout
     )
-    # Self-employed/S-Corp households: use the same MAGI-style figure
-    # as Medicaid (falls back to unchanged monthly_gross_income when
-    # not self-employed) rather than raw gross receipts.
+    # Use the same MAGI-style figure as Medicaid (other income plus
+    # net business profit; the stated total when there is no business
+    # to net) rather than raw gross receipts.
     annual = profile.magi_income_monthly * 12 - se_deduction
 
     if kids == 0:

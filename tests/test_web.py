@@ -1033,6 +1033,35 @@ def test_carry_from_before_the_flags_defaulted_to_unstated_reads_unstated():
     assert p.is_self_employed is None
 
 
+def test_carry_from_before_version_3_drops_its_business_receipts():
+    """`monthly_gross_income` became the all-in total with the receipts
+    inside it. An older carry's total may have left the business out,
+    so subtracting its receipts could undercount wages."""
+    from app.routers.screen import _parse_carried_profile
+
+    older = (
+        '{"carry_version":2,"state":"OH","household_size":1,'
+        '"monthly_gross_income":3000,"monthly_gross_receipts":500,'
+        '"monthly_business_expenses":100}'
+    )
+    p = _parse_carried_profile(older)
+    assert p is not None
+    assert p.monthly_gross_receipts is None
+    assert p.monthly_gross_income == 3000
+    current = older.replace('"carry_version":2', '"carry_version":3')
+    assert _parse_carried_profile(current).monthly_gross_receipts == 500
+
+
+def test_version_2_carry_keeps_its_stated_false_flags():
+    from app.routers.screen import _parse_carried_profile
+
+    v2 = (
+        '{"carry_version":2,"state":"OH","household_size":1,'
+        '"monthly_gross_income":3000,"has_elderly_or_disabled":false}'
+    )
+    assert _parse_carried_profile(v2).has_elderly_or_disabled is False
+
+
 def test_legacy_carry_keeps_a_stated_true():
     from app.routers.screen import _parse_carried_profile
 
