@@ -95,7 +95,74 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
     # Self-employed: net profit less the deductible half of
     # self-employment tax, for both earned income and AGI.
     se_deduction = half_self_employment_tax(profile)
-    annual_earned = profile.eitc_earned_income_monthly * 12 - se_deduction
+    det = _screen_on_earned(
+        profile,
+        year,
+        se_deduction,
+        profile.eitc_earned_income_monthly * 12 - se_deduction,
+    )
+    net = profile.self_employment_net_monthly
+    if profile.monthly_earned_income is not None or net is None:
+        return det
+    # A business is in the mix and no earned figure was stated, so
+    # `eitc_earned_income_monthly` above assumed ALL of the rest is
+    # earned. Wages count toward EITC earned income; SSDI and other
+    # unearned income don't. The opposite reading keeps only the
+    # business net, which is earned however the rest is read — the
+    # same two-reading hedge SNAP runs. The readings can agree on a
+    # status and still differ on the credit, so compare both.
+    floor = min(net, profile.eitc_earned_income_monthly)
+    alt = _screen_on_earned(
+        profile, year, se_deduction, floor * 12 - se_deduction
+    )
+    if (alt.status, alt.estimated_benefit) == (
+        det.status,
+        det.estimated_benefit,
+    ):
+        return det
+    # Neither reading is firm. Only call it "possibly" when at least
+    # one says the household may qualify (SNAP's collapse rule).
+    may_qualify = {Status.likely_eligible, Status.possibly_eligible}
+    status = (
+        Status.possibly_eligible
+        if may_qualify & {det.status, alt.status}
+        else Status.undetermined
+    )
+    kids = min(profile.num_children, 3)
+    bracket = year.brackets[kids]
+    is_mfj = profile.filing_status == FilingStatus.married_joint
+    annual = profile.magi_income_monthly * 12 - se_deduction
+
+    def credit(monthly_earned: float) -> str:
+        earned = monthly_earned * 12 - se_deduction
+        if earned <= 0:
+            return "no credit"
+        return f"about ${estimate_credit(bracket, earned, annual, is_mfj):,}"
+
+    return _det(
+        year,
+        status,
+        [
+            "Your result depends on how much of your income comes "
+            "from work. The EITC is built on earned income — wages "
+            "and business profit — while SSDI and other unearned "
+            "income don't count. If all of your income apart from "
+            f"the business is earned, the credit is "
+            f"{credit(profile.eitc_earned_income_monthly)}; if only "
+            f"the business profit is earned, it is {credit(floor)}.",
+            "Tell us how much of it is from work to firm this up.",
+        ],
+        det.estimated_benefit or alt.estimated_benefit,
+    )
+
+
+def _screen_on_earned(
+    profile: HouseholdProfile,
+    year: t.EitcYear,
+    se_deduction: float,
+    annual_earned: float,
+) -> Determination:
+    """The full screen on one reading of annual earned income."""
     if annual_earned <= 0:
         return _det(
             year,

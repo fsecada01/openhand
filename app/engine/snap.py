@@ -123,11 +123,15 @@ def _income_basis(profile: HouseholdProfile) -> _IncomeBasis:
             return _IncomeBasis(income, 0.0, False)
         return _IncomeBasis(income, profile.eitc_earned_income_monthly, False)
     net = profile.self_employment_net_monthly
+    income = profile.magi_income_monthly
     return _IncomeBasis(
-        profile.magi_income_monthly,
+        income,
         profile.eitc_earned_income_monthly,
         profile.monthly_earned_income is None,
-        net or 0.0,
+        # Never more earned than is counted: when the stated total is
+        # below the receipts the total stands and the net inside it
+        # cannot exceed that (see `receipts_exceed_stated_total`).
+        min(net or 0.0, income),
     )
 
 

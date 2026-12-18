@@ -33,7 +33,12 @@ Rules:
   expenses). "$3,000 a month in wages plus a side business that
   brings in $500" means monthly_gross_income is 3,500. Never subtract
   business expenses from it and never leave out business receipts
-  that were stated; expenses are gathered separately, later.
+  that were stated; expenses are gathered separately, later. An
+  S-Corp is the exception: the company's revenue is the company's, not
+  the owner's income. Count what the person is PAID from the S-Corp
+  (their W-2 wages or distributions), not what the company took in —
+  an S-Corp that takes in $200K a year while paying its owner $60K
+  means monthly_gross_income is about $5,000, not $16,667.
 - Self-employment, contractor, freelance, or business income (S-Corp,
   1099, sole proprietor, etc.) still counts toward
   monthly_gross_income — convert whatever total figure the person

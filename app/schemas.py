@@ -166,9 +166,12 @@ class HouseholdProfile(BaseModel):
 
         `monthly_gross_income` already includes the receipts, so the
         income that is not the business's is the total less receipts.
-        A total below the receipts means only the business was stated
-        (a sole proprietor giving their own net or take-home), which
-        leaves nothing else, never a negative.
+        A total below the receipts means the two figures cannot both
+        be right (a take-home figure, a later phase-2 round, a misread
+        extraction), so the split is untrustworthy: the floor of 0 here
+        is only this property's own bound. `magi_income_monthly` and
+        `eitc_earned_income_monthly` check `receipts_exceed_stated_total`
+        and keep the stated total instead.
         """
         if self.self_employment_net_monthly is None:
             return self.monthly_gross_income
@@ -178,18 +181,46 @@ class HouseholdProfile(BaseModel):
         )
 
     @property
+    def receipts_exceed_stated_total(self) -> bool:
+        """True when stated business receipts are more than the stated
+        total income and the receipts are being counted as the
+        household's own business income.
+
+        `monthly_gross_income` is supposed to already include the
+        receipts, so a total below the receipts means that contract
+        broke: the two figures cannot both be right. The stated total
+        is the only trustworthy one, so it stands as both floor and
+        ceiling — dropping it would lose stated wages, and keeping the
+        full business net could count more than the household reported.
+        (An S-Corp's receipts are legitimately larger than the owner's
+        income, so they never trigger this: there the business net is
+        None, see `self_employment_net_monthly`.)
+        """
+        return (
+            self.self_employment_net_monthly is not None
+            and self.monthly_gross_income < (self.monthly_gross_receipts or 0)
+        )
+
+    @property
     def non_business_earned_monthly(self) -> float:
         """Earned income that is not the business's, receipts removed.
 
         A stated earned figure counts the receipts too, so they come
-        out here, and it can never exceed the non-business income.
-        With no earned figure all non-business income is assumed
-        earned (callers test the other reading separately).
+        out here, and it can never exceed the non-business income. A
+        stated figure below the receipts cannot contain them, so
+        nothing is stripped: subtracting them would discard work income
+        the household said it has. With no earned figure all
+        non-business income is assumed earned (callers test the other
+        reading separately).
         """
         if self.self_employment_net_monthly is None:
             return self.earned
+        receipts = self.monthly_gross_receipts or 0
+        stated = self.monthly_earned_income
+        if stated is not None and stated < receipts:
+            return min(stated, self.non_business_income_monthly)
         return min(
-            max(self.earned - (self.monthly_gross_receipts or 0), 0),
+            max(self.earned - receipts, 0),
             self.non_business_income_monthly,
         )
 
@@ -207,16 +238,25 @@ class HouseholdProfile(BaseModel):
     def magi_income_monthly(self) -> float:
         """Medicaid MAGI income, self-employment/S-Corp aware.
 
-        S-Corp, wages or K-1 stated: both count toward MAGI. S-Corp
+        S-Corp, wages or K-1 stated: W-2 wages plus K-1 distributions
+        count toward MAGI. Other household income (a second job, a
+        spouse's wages) is NOT added on that path — a standing limit of
+        the S-Corp reading that predates issue #85; only the figures
+        that say what the company pays the owner count here. S-Corp
         with neither stated: the stated total stands (the receipts are
         the company's, not the owner's). Sole proprietor/1099: other
         income plus net profit, so wages are not dropped (42 CFR
-        435.603(e)). Anyone else: the stated total.
+        435.603(e)); when the stated total is below the receipts the
+        split is untrustworthy and the stated total stands on its own
+        (see `receipts_exceed_stated_total`). Anyone else: the stated
+        total.
         """
         if self.s_corp_pay_stated:
             return (self.monthly_w2_wages_from_business or 0) + (
                 self.monthly_k1_distributions or 0
             )
+        if self.receipts_exceed_stated_total:
+            return self.monthly_gross_income
         return self.non_business_income_monthly + (
             self.self_employment_net_monthly or 0
         )
@@ -229,10 +269,15 @@ class HouseholdProfile(BaseModel):
         distributions are explicitly excluded by the IRS. S-Corp with
         neither stated: the stated earned income stands, as it does
         for SNAP and Medicaid. Sole proprietor/1099: other earned
-        income plus net profit. Anyone else: unchanged `.earned`.
+        income plus net profit; when the stated total is below the
+        receipts the split is untrustworthy and the stated total
+        stands (see `receipts_exceed_stated_total`). Anyone else:
+        unchanged `.earned`.
         """
         if self.s_corp_pay_stated:
             return self.monthly_w2_wages_from_business or 0
+        if self.receipts_exceed_stated_total:
+            return self.monthly_gross_income
         return self.non_business_earned_monthly + (
             self.self_employment_net_monthly or 0
         )
@@ -291,8 +336,10 @@ class IntakeFacts(BaseModel):
         default=None,
         description="Total household income per month before taxes, "
         "in dollars, from every source. Business income counts at "
-        "gross receipts, before business expenses. Convert "
-        "annual/weekly amounts to monthly.",
+        "gross receipts, before business expenses — except an S-Corp's "
+        "revenue, which is the company's, not the owner's: count what "
+        "the owner is paid from it, not what the company took in. "
+        "Convert annual/weekly amounts to monthly.",
     )
     monthly_earned_income: float | None = Field(
         default=None,
