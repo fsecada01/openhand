@@ -27,6 +27,13 @@ Rules:
 - Normalize income to dollars per month (annual / 12, weekly x 4.33,
   biweekly x 2.17). "I make $18 an hour full time" means about
   $3,120/month (40 h/week x 4.33).
+- monthly_gross_income is ONE figure: everything the household takes
+  in each month before taxes, from every source, with business income
+  counted at GROSS RECEIPTS (what the business took in, before its
+  expenses). "$3,000 a month in wages plus a side business that
+  brings in $500" means monthly_gross_income is 3,500. Never subtract
+  business expenses from it and never leave out business receipts
+  that were stated; expenses are gathered separately, later.
 - Self-employment, contractor, freelance, or business income (S-Corp,
   1099, sole proprietor, etc.) still counts toward
   monthly_gross_income — convert whatever total figure the person
@@ -36,6 +43,9 @@ Rules:
   self-employment/business income; a wage-vs-distribution or
   gross-vs-net breakdown is a separate, later question, not a reason
   to withhold this one.
+- monthly_earned_income is the part of monthly_gross_income that comes
+  from work, wages and business receipts together, so it is never more
+  than monthly_gross_income.
 - household_size counts the people who live and eat together,
   including the person writing. "Me and my two kids" = 3.
 - If the person names a city, you may set the state only when it is

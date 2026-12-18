@@ -249,3 +249,26 @@ def test_s_corp_wages_and_distributions_still_split():
     )
     assert p.magi_income_monthly == 1_500
     assert p.eitc_earned_income_monthly == 1_200
+
+
+# --- one meaning for monthly_gross_income, said where the LLM reads it ----
+
+
+def test_prompts_and_schemas_give_gross_income_one_meaning():
+    from app.llm import intake, supplemental
+    from app.schemas import IntakeFacts, SupplementalSelfEmploymentFacts
+
+    assert "GROSS RECEIPTS" in intake.SYSTEM
+    assert "never subtract" in intake.SYSTEM.lower()
+    fields = IntakeFacts.model_fields
+    assert "gross receipts" in fields["monthly_gross_income"].description
+    receipts = SupplementalSelfEmploymentFacts.model_fields[
+        "monthly_gross_receipts"
+    ]
+    assert "Already counted inside monthly_gross_income" in (
+        receipts.description
+    )
+    assert "never net" in supplemental.SYSTEM
+    # The API field carries the same meaning for direct callers.
+    api = HouseholdProfile.model_fields["monthly_gross_income"]
+    assert "already included" in api.description
