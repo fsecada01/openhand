@@ -80,12 +80,17 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
     MAGI-style total (W-2 wages + K-1 distributions) Medicaid uses
     for the income tests — that's the actual money reaching the
     household. Only the W-2 wages count toward the 20% earned-income
-    deduction, since K-1 distributions aren't earned income. A
-    never-mentioned `is_self_employed` (None) doesn't rule a household
-    out of either business-income path — only an explicit False does,
-    matching `HouseholdProfile.uses_s_corp_income` — so stated net
-    receipts aren't screened as gross receipts the way Medicaid/EITC
-    screen them.
+    deduction, since K-1 distributions aren't earned income. An owner
+    who said they aren't self-employed is not treated as an S-Corp
+    owner (see `HouseholdProfile.uses_s_corp_income`).
+
+    Net receipts replace the household's income only when
+    `is_self_employed` is True. Federal rules ADD net self-employment
+    income to any other earned income (7 CFR 273.11(a)(2)(i)), so
+    swapping it in for total income would drop wages for a household
+    that has both and never said it is self-employed. Until the three
+    programs add it properly (tracked separately), an unstated flag
+    keeps the stated total.
 
     The last element is True when no earned figure was stated (the
     plain-income path with no `monthly_earned_income`, or an S-Corp
@@ -95,7 +100,7 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
     self_employed_net = profile.self_employment_net_monthly
     is_s_corp = profile.uses_s_corp_income
     if (
-        profile.is_self_employed is not False
+        profile.is_self_employed
         and not is_s_corp
         and self_employed_net is not None
     ):

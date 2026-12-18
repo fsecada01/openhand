@@ -187,6 +187,30 @@ def test_s_corp_with_self_employed_true_uses_s_corp_wages():
     assert d.status == Status.likely_eligible
 
 
+# --- wages plus a side business, flag never stated -------------------------
+
+
+def test_unstated_self_employment_flag_does_not_drop_wages():
+    """$3,000 of wages plus $500 of business receipts is not $500.
+
+    7 CFR 273.11(a)(2)(i) adds net self-employment income to other
+    earned income. With the flag unstated the stated total stands, so
+    the household is judged on $3,500, above the CA limit for 3.
+    """
+    d = snap(
+        {
+            "state": "CA",
+            "household_size": 3,
+            "monthly_gross_income": 3_500,
+            "monthly_earned_income": 3_000,
+            "has_elderly_or_disabled": False,
+        },
+        {"monthly_gross_receipts": 500, "monthly_business_expenses": 0},
+    )
+    assert d.status == Status.likely_ineligible
+    assert any("$3,500" in r for r in d.reasons)
+
+
 def test_s_corp_with_unstated_wages_is_not_a_firm_no_under_the_ceiling():
     # Wages unstated are not $0: with them stated as all earned the
     # household is undetermined, so the ceiling must not decide it.
