@@ -1,0 +1,251 @@
+"""Net self-employment income is ADDED to other income (#85).
+
+`monthly_gross_income` is the household's all-in monthly total before
+taxes, with business income counted at gross receipts. When receipts
+are also stated, the business is netted inside that total:
+
+    counted = (total - receipts) + (receipts - expenses)
+
+SNAP (7 CFR 273.11(a)(2)(i)), Medicaid MAGI (42 CFR 435.603(e)) and
+the EITC all count wages and net business profit together. Households
+are invented. Thresholds: FY2027 SNAP, 2026 FPL, TY2026 EITC.
+"""
+
+import datetime
+
+import pytest
+
+from app.engine import eitc, evaluate, medicaid, thresholds
+from app.schemas import BusinessStructure, HouseholdProfile, Status
+
+AS_OF = datetime.date(2027, 2, 1)
+TY2026 = thresholds.EITC_YEARS["TY2026"]
+
+
+def household(**kw) -> HouseholdProfile:
+    base = {
+        "state": "OH",
+        "household_size": 3,
+        "monthly_gross_income": 3_300,
+        "num_children": 2,
+        "filing_status": "head_of_household",
+        "adult_age": 34,
+        "has_elderly_or_disabled": False,
+        "monthly_gross_receipts": 500,
+        "monthly_business_expenses": 200,
+        "business_structure": BusinessStructure.sole_proprietor,
+    }
+    base.update(kw)
+    return HouseholdProfile(**base)
+
+
+def result(profile: HouseholdProfile, program: str):
+    return next(d for d in evaluate(profile, AS_OF) if d.program == program)
+
+
+# --- the profile figures ---------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", [True, None])
+def test_wages_plus_side_business_adds_net_to_the_rest(flag):
+    # $3,500 total = $3,000 other + $500 receipts; net is $400.
+    p = household(
+        monthly_gross_income=3_500,
+        monthly_business_expenses=100,
+        is_self_employed=flag,
+    )
+    assert p.magi_income_monthly == 3_400
+    assert p.eitc_earned_income_monthly == 3_400
+
+
+def test_stated_earned_income_is_taken_to_include_the_receipts():
+    # Earned $3,500 includes the $500 receipts, so $3,000 is other
+    # earned income and the $400 net is added to it.
+    p = household(
+        monthly_gross_income=3_500,
+        monthly_earned_income=3_500,
+        monthly_business_expenses=100,
+    )
+    assert p.eitc_earned_income_monthly == 3_400
+    # Earned of $3,000 reads as $2,500 other + $500 receipts, so the
+    # screen never counts more earned income than it was told about.
+    p = household(
+        monthly_gross_income=3_500,
+        monthly_earned_income=3_000,
+        monthly_business_expenses=100,
+    )
+    assert p.eitc_earned_income_monthly == 2_900
+
+
+def test_total_below_receipts_means_only_the_business_was_stated():
+    # A sole proprietor who gives $1,500 (their net) as the total, with
+    # $2,000 receipts and $500 expenses, has $1,500 of income, not $0.
+    p = household(
+        monthly_gross_income=1_500,
+        monthly_gross_receipts=2_000,
+        monthly_business_expenses=500,
+    )
+    assert p.magi_income_monthly == 1_500
+    assert p.eitc_earned_income_monthly == 1_500
+
+
+def test_no_receipts_leaves_the_stated_total_alone():
+    p = household(monthly_gross_receipts=None, monthly_business_expenses=None)
+    assert p.magi_income_monthly == 3_300
+    assert p.eitc_earned_income_monthly == 3_300
+
+
+# --- hand-verified results, one per program --------------------------------
+
+
+def test_snap_adds_net_business_income_to_wages():
+    """OH, 3 people: $2,800 other + ($500 - $200) = $3,100, over the
+    $2,960 gross limit. Judged on the $300 net alone it passed.
+    """
+    d = result(household(is_self_employed=True), "snap")
+    assert d.status == Status.likely_ineligible
+    assert any("$3,100" in r for r in d.reasons)
+
+
+def test_snap_issue_example_counts_all_3500():
+    d = result(
+        household(
+            state="CA",
+            monthly_gross_income=3_500,
+            monthly_earned_income=3_000,
+            monthly_business_expenses=0,
+            is_self_employed=True,
+        ),
+        "snap",
+    )
+    assert d.status == Status.likely_ineligible
+    assert any("$3,500" in r for r in d.reasons)
+
+
+def test_snap_takes_business_expenses_off_the_stated_total():
+    """$3,000 total with $500 receipts and $100 expenses is $2,900,
+    under the $2,960 gross limit. The flag was never stated; the
+    receipts themselves are the evidence of a business.
+    """
+    d = result(
+        household(
+            monthly_gross_income=3_000,
+            monthly_business_expenses=100,
+            monthly_earned_income=3_000,
+        ),
+        "snap",
+    )
+    assert d.status == Status.likely_eligible
+    assert any("$2,900" in r for r in d.reasons)
+
+
+def test_snap_unsure_how_much_is_earned_still_counts_net_as_earned():
+    """$1,700 total with $400 receipts and no expenses, earned unstated.
+
+    All earned: 1,700 - 217 - 0.2 x 1,700 = $1,143 (within $1,330).
+    Only the $400 of business income earned:
+    1,700 - 217 - 0.2 x 400 = $1,403 (above $1,330).
+    The business net is earned either way, so the pessimistic reading
+    keeps its 20% deduction.
+    """
+    d = result(
+        household(
+            household_size=1,
+            num_children=0,
+            filing_status="single",
+            monthly_gross_income=1_700,
+            monthly_gross_receipts=400,
+            monthly_business_expenses=0,
+        ),
+        "snap",
+    )
+    assert d.status == Status.possibly_eligible
+    text = " ".join(d.reasons)
+    assert "$1,143" in text
+    assert "$1,403" in text
+
+
+def test_medicaid_adds_net_business_income_to_wages():
+    """OH, 3 people: 2026 FPL is (15,960 + 2 x 5,680) / 12 = $2,276.67 a
+    month, so 138% is $3,141.84. $3,000 other + ($500 - $100) = $3,400
+    is over it. Judged on the $400 net alone it was under.
+    """
+    p = household(
+        monthly_gross_income=3_500,
+        monthly_business_expenses=100,
+        is_self_employed=True,
+    )
+    assert medicaid.screen_adult(p).status == Status.likely_ineligible
+    # Children: 200% of FPL is $4,553.33, so $3,400 is well inside.
+    assert medicaid.screen_children(p).status == Status.likely_eligible
+
+
+def test_eitc_adds_net_business_income_to_wages():
+    """OH, head of household, 2 children, TY2026: $4,800 other +
+    ($500 - $200) = $5,100 a month, $61,200 a year. Half of SE tax is
+    $3,600 x 0.9235 x 0.153 / 2 = $254.33, leaving $60,945.67, over the
+    $58,629 limit. Judged on the net alone it earned a credit.
+    """
+    p = household(monthly_gross_income=5_300, is_self_employed=True)
+    assert eitc.half_self_employment_tax(p) == pytest.approx(254.33, abs=0.01)
+    d = eitc.screen(p, TY2026)
+    assert d.status == Status.likely_ineligible
+    assert any("$60,946" in r for r in d.reasons)
+
+
+# --- explicit "not self-employed" switches the business off ----------------
+
+
+def test_explicit_not_self_employed_ignores_the_receipts():
+    p = household(
+        monthly_gross_income=3_500,
+        monthly_business_expenses=100,
+        is_self_employed=False,
+    )
+    assert p.self_employment_net_monthly is None
+    assert p.magi_income_monthly == 3_500
+    assert p.eitc_earned_income_monthly == 3_500
+    assert eitc.half_self_employment_tax(p) == 0
+
+
+# --- S-Corp owner with receipts only ----------------------------------------
+
+
+@pytest.mark.parametrize("flag", [None, True, False])
+def test_s_corp_receipts_alone_are_not_the_owners_income(flag):
+    """CA, 1 person, $1,500 stated; the company took in $4,000.
+
+    SNAP, Medicaid MAGI and EITC all read the stated $1,500: inside the
+    $1,729 SNAP gross limit, the $1,835.40 (138% of $1,330) Medicaid
+    limit, and the childless EITC range. EITC earned income is
+    $18,000 against a $19,540 limit.
+    """
+    p = HouseholdProfile(
+        state="CA",
+        household_size=1,
+        monthly_gross_income=1_500,
+        monthly_earned_income=1_500,
+        has_elderly_or_disabled=False,
+        adult_age=30,
+        business_structure=BusinessStructure.s_corp,
+        monthly_gross_receipts=4_000,
+        monthly_business_expenses=0,
+        is_self_employed=flag,
+    )
+    assert p.magi_income_monthly == 1_500
+    assert p.eitc_earned_income_monthly == 1_500
+    assert eitc.half_self_employment_tax(p) == 0
+    assert result(p, "snap").status == Status.likely_eligible
+    assert result(p, "medicaid_adult").status == Status.likely_eligible
+    assert result(p, "eitc").status == Status.likely_eligible
+
+
+def test_s_corp_wages_and_distributions_still_split():
+    p = household(
+        business_structure=BusinessStructure.s_corp,
+        monthly_gross_income=9_000,
+        monthly_w2_wages_from_business=1_200,
+        monthly_k1_distributions=300,
+    )
+    assert p.magi_income_monthly == 1_500
+    assert p.eitc_earned_income_monthly == 1_200

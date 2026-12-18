@@ -226,6 +226,85 @@
         "medicaid_adult": "undetermined",
         "eitc": "undetermined"
       }
+    },
+    {
+      "name": "oh_wages_plus_side_business_snap_adds_net",
+      "note": "Net business income is added to wages (7 CFR 273.11(a)(2)(i)). Total 3300 = wages 2800 + receipts 500; net = 500 - 200 = 300; counted = 2800 + 300 = 3100. FY2027 gross limit for 3 = 2960, so 3100 fails it. Judged on the net alone (300) it passed.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 3300, "num_children": 2,
+        "filing_status": "head_of_household", "adult_age": 34,
+        "has_elderly_or_disabled": false,
+        "is_self_employed": true, "business_structure": "sole_proprietor",
+        "monthly_gross_receipts": 500, "monthly_business_expenses": 200
+      },
+      "expected": {"snap": "likely_ineligible"}
+    },
+    {
+      "name": "oh_wages_plus_side_business_medicaid_adds_net",
+      "note": "MAGI counts wages plus net profit (42 CFR 435.603(e)). Total 3500 = wages 3000 + receipts 500; net = 500 - 100 = 400; counted = 3400. 2026 FPL for 3 = (15960 + 2 x 5680) / 12 = 2276.67 a month; 138% = 3141.84, so 3400 is over it (adult ineligible); 200% = 4553.33, so 3400 is under it (children eligible). Judged on the net alone (400) the adult passed.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 3500, "num_children": 2,
+        "filing_status": "head_of_household", "adult_age": 34,
+        "has_elderly_or_disabled": false,
+        "is_self_employed": true, "business_structure": "sole_proprietor",
+        "monthly_gross_receipts": 500, "monthly_business_expenses": 100
+      },
+      "expected": {
+        "medicaid_adult": "likely_ineligible",
+        "medicaid_chip_children": "likely_eligible"
+      }
+    },
+    {
+      "name": "oh_wages_plus_side_business_eitc_adds_net",
+      "note": "Earned income is wages plus net self-employment income. Total 5300 = wages 4800 + receipts 500; net = 500 - 200 = 300; counted = 5100 a month = 61200 a year. Half of SE tax = 300 x 12 x 0.9235 x 0.153 / 2 = 254.33, leaving 60945.67. TY2026 limit for HoH with 2 children = 58629, so no credit. Judged on the net alone (3600 a year) the credit was 40% of about 3346.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 5300, "num_children": 2,
+        "filing_status": "head_of_household", "adult_age": 34,
+        "has_elderly_or_disabled": false,
+        "is_self_employed": true, "business_structure": "sole_proprietor",
+        "monthly_gross_receipts": 500, "monthly_business_expenses": 200
+      },
+      "expected": {"eitc": "likely_ineligible"}
+    },
+    {
+      "name": "ca_s_corp_receipts_only_all_programs_read_the_stated_total",
+      "note": "Company receipts (4000) are not the owner's pay and no W-2 wages or K-1 were stated, so all three read the stated 1500. SNAP FY2027 gross limit for 1 = 1729 and net = 1500 - 217 - 0.2 x 1500 = 983 (limit 1330). Medicaid: 2026 FPL for 1 = 15960 / 12 = 1330; 138% = 1835.40. EITC (childless, age 30): 1500 x 12 = 18000, under the 19540 limit; credit = 664 - 0.0765 x (18000 - 10860) = 117.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "CA", "household_size": 1,
+        "monthly_gross_income": 1500, "monthly_earned_income": 1500,
+        "adult_age": 30, "has_elderly_or_disabled": false,
+        "business_structure": "s_corp",
+        "monthly_gross_receipts": 4000, "monthly_business_expenses": 0
+      },
+      "expected": {
+        "snap": "likely_eligible",
+        "medicaid_adult": "likely_eligible",
+        "eitc": "likely_eligible"
+      }
+    },
+    {
+      "name": "ca_s_corp_says_not_self_employed_ignores_receipts",
+      "note": "An explicit not-self-employed switches the business off: all three read the stated 3000 with no netting and no SE tax. SNAP: 3000 is over the FY2027 gross limit of 2345 for 2 (firm no). Medicaid: FPL for 2 = (15960 + 5680) / 12 = 1803.33; 138% = 2488.60, so 3000 is over it. EITC (childless, age 30): 36000 is over the 19540 limit.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "CA", "household_size": 2,
+        "monthly_gross_income": 3000, "monthly_earned_income": 3000,
+        "adult_age": 30, "has_elderly_or_disabled": false,
+        "is_self_employed": false, "business_structure": "s_corp",
+        "monthly_gross_receipts": 500, "monthly_business_expenses": 0
+      },
+      "expected": {
+        "snap": "likely_ineligible",
+        "medicaid_adult": "likely_ineligible",
+        "eitc": "likely_ineligible"
+      }
     }
   ]
 }
