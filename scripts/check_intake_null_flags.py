@@ -212,11 +212,13 @@ def main() -> int:
                 exit_code = 2
                 stopped = True
                 break
-            except Exception as exc:
+            except anthropic.APIError as exc:
                 # 429/500/529, connection drops, a bad ANTHROPIC_MODEL,
                 # etc.: record the run as an API error and keep going so
                 # one failure neither hides the rows already collected
-                # nor looks like a model-field failure (exit 1).
+                # nor looks like a model-field failure (exit 1). Only API
+                # errors are caught: a coding error (a renamed schema
+                # field, say) should crash loudly, not read as an outage.
                 api_failures += 1
                 for name, expected in story.expected.items():
                     rows.append(
