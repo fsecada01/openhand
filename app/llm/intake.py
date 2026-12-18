@@ -39,12 +39,12 @@ Rules:
   (their W-2 wages or distributions), not what the company took in —
   an S-Corp that takes in $200K a year while paying its owner $60K
   means monthly_gross_income is about $5,000, not $16,667.
-- Self-employment, contractor, freelance, or business income (S-Corp,
-  1099, sole proprietor, etc.) still counts toward
-  monthly_gross_income — convert whatever total figure the person
-  states the same way as wage income. "$200K a year as a contractor"
-  means monthly_gross_income is about $16,667. Don't leave
-  monthly_gross_income null just because the income is
+- Self-employment, contractor, freelance, or business income (1099,
+  sole proprietor, etc., but not an S-Corp, see the exception above)
+  still counts toward monthly_gross_income — convert whatever total
+  figure the person states the same way as wage income. "$200K a
+  year as a contractor" means monthly_gross_income is about $16,667.
+  Don't leave monthly_gross_income null just because the income is
   self-employment/business income; a wage-vs-distribution or
   gross-vs-net breakdown is a separate, later question, not a reason
   to withhold this one.

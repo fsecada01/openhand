@@ -274,3 +274,29 @@ def test_prompts_and_schemas_give_gross_income_one_meaning():
     # The API field carries the same meaning for direct callers.
     api = HouseholdProfile.model_fields["monthly_gross_income"]
     assert "already included" in api.description
+
+
+def test_intake_prompt_names_s_corp_only_in_the_exception():
+    """The "convert whatever total" bullet used to list S-Corp too, so
+    "my S-Corp makes $200K" could be read as $16,667 of income."""
+    from app.llm import intake
+
+    bullet = intake.SYSTEM.split("- Self-employment, contractor")[1]
+    bullet = bullet.split("\n- ")[0]
+    assert "but not an S-Corp" in bullet
+    assert "(S-Corp," not in bullet
+
+
+def test_se_tax_is_not_taken_on_more_than_the_counted_income():
+    """Total $1,000 under receipts of $5,000: only $1,000 is counted,
+    so the deductible half of SE tax comes off $1,000 a month, not off
+    the $5,000 net (which would be about $4,238 a year)."""
+    p = household(
+        monthly_gross_income=1_000,
+        monthly_gross_receipts=5_000,
+        monthly_business_expenses=0,
+        is_self_employed=True,
+    )
+    assert p.magi_income_monthly == 1_000
+    # $12,000 a year x 0.9235 x 0.153 / 2
+    assert eitc.half_self_employment_tax(p) == pytest.approx(847.7, abs=0.1)

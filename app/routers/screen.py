@@ -136,7 +136,11 @@ def _extract_or_alert(
 # this marker was written before `has_elderly_or_disabled` and
 # `is_self_employed` defaulted to "unstated" (None); back then every
 # dump wrote their default `false`, whether or not anyone answered.
-_CARRY_VERSION = 2
+# Version 3: `monthly_gross_income` became the all-in total with the
+# business receipts inside it (issue #85). An older carry's total may
+# have left the business out, so its receipts are dropped rather than
+# subtracted from it.
+_CARRY_VERSION = 3
 _FLAGS_THAT_USED_TO_DEFAULT_FALSE = (
     "has_elderly_or_disabled",
     "is_self_employed",
@@ -162,7 +166,9 @@ def _parse_carried_profile(profile_json: str) -> HouseholdProfile | None:
     A carry from before `carry_version` existed has `false` for the two
     flags that then defaulted to it. Those are not answers, so they are
     dropped and read as unstated; a stated `true` is kept. The worst
-    that costs is a hedged SNAP result instead of a firm "no".
+    that costs is a hedged SNAP result instead of a firm "no". A carry
+    from before version 3 also loses its stated business receipts,
+    since its total may not have included them.
     """
     if not profile_json:
         return None
@@ -171,10 +177,12 @@ def _parse_carried_profile(profile_json: str) -> HouseholdProfile | None:
         if not isinstance(data, dict):
             raise ValueError("carried profile is not an object")
         version = data.pop("carry_version", None)
-        if version != _CARRY_VERSION:
+        if not isinstance(version, int) or version < 2:
             for flag in _FLAGS_THAT_USED_TO_DEFAULT_FALSE:
                 if data.get(flag) is False:
                     del data[flag]
+        if not isinstance(version, int) or version < 3:
+            data.pop("monthly_gross_receipts", None)
         return HouseholdProfile.model_validate(data)
     except Exception:
         logger.warning("carried profile failed validation; ignoring")

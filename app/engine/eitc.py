@@ -56,6 +56,10 @@ def half_self_employment_tax(profile: HouseholdProfile) -> float:
     net_monthly = profile.self_employment_net_monthly
     if net_monthly is None:
         return 0.0
+    # When the stated total is below the receipts only the total is
+    # counted (see `receipts_exceed_stated_total`), so the business
+    # can't be taxed on more than that.
+    net_monthly = min(net_monthly, profile.magi_income_monthly)
     net_earnings = net_monthly * 12 * t.SE_NET_EARNINGS_SHARE
     if net_earnings < t.SE_TAX_MIN_NET_EARNINGS:
         return 0.0
