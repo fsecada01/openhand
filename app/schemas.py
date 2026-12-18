@@ -307,7 +307,56 @@ class HouseholdProfile(BaseModel):
             updates.update(supplemental.model_dump(exclude_none=True))
         if "state" in updates:
             updates["state"] = updates["state"].upper()
+        self._keep_totals_holding_receipts(updates)
         return HouseholdProfile(**{**self.model_dump(), **updates})
+
+    def _keep_totals_holding_receipts(self, updates: dict) -> None:
+        """Keep the carried totals true when a round brings business
+        receipts, by editing `updates` in place.
+
+        The stated total and earned figure are meant to already contain
+        the receipts (see `non_business_income_monthly`). A round that
+        only describes a new business ("a side business, $500 in") has
+        a carried total that never held those receipts, and the round's
+        own extraction either leaves the total null or reports just the
+        business. Left alone, the counting rules would subtract receipts
+        the total never held and drop the carried wages. So the change
+        in receipts is added to the carried figure instead.
+
+        A carried profile that already showed a business without
+        receipts is left alone: its total is read as holding the
+        business already, and adding the receipts would count them
+        twice. So is anything where the receipts are not the
+        household's own income (an S-Corp, or an owner who said they
+        are not self-employed).
+
+        Limit: a new total above the new receipts is trusted as the
+        all-in figure, since it could be a real correction.
+        """
+        receipts = updates.get("monthly_gross_receipts")
+        if receipts is None:
+            return
+        structure = updates.get("business_structure", self.business_structure)
+        self_employed = updates.get("is_self_employed", self.is_self_employed)
+        if structure == BusinessStructure.s_corp or self_employed is False:
+            return
+        if self.monthly_gross_receipts is not None:
+            change = receipts - self.monthly_gross_receipts
+        elif self.is_self_employed is not True and (
+            self.business_structure is None
+        ):
+            change = receipts
+        else:
+            return
+        if change == 0:
+            return
+        for field in ("monthly_gross_income", "monthly_earned_income"):
+            carried = getattr(self, field)
+            if carried is None:
+                continue
+            stated = updates.get(field)
+            if stated is None or stated <= receipts:
+                updates[field] = max(carried + change, 0)
 
 
 class IntakeFacts(BaseModel):

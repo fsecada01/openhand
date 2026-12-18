@@ -16,7 +16,13 @@ import datetime
 import pytest
 
 from app.engine import eitc, evaluate, medicaid, thresholds
-from app.schemas import BusinessStructure, HouseholdProfile, Status
+from app.schemas import (
+    BusinessStructure,
+    HouseholdProfile,
+    IntakeFacts,
+    Status,
+    SupplementalFacts,
+)
 
 AS_OF = datetime.date(2027, 2, 1)
 TY2026 = thresholds.EITC_YEARS["TY2026"]
@@ -300,3 +306,91 @@ def test_se_tax_is_not_taken_on_more_than_the_counted_income():
     assert p.magi_income_monthly == 1_000
     # $12,000 a year x 0.9235 x 0.153 / 2
     assert eitc.half_self_employment_tax(p) == pytest.approx(847.7, abs=0.1)
+
+
+# --- a phase-2 round that adds a business ---------------------------------
+
+
+def _carried(**kw) -> HouseholdProfile:
+    """A carried profile with wages only: $3,000 a month, no business."""
+    return household(
+        monthly_gross_income=3_000,
+        monthly_gross_receipts=None,
+        monthly_business_expenses=None,
+        business_structure=None,
+        **kw,
+    )
+
+
+def _business_round(**kw) -> SupplementalFacts:
+    return SupplementalFacts(
+        is_self_employed=True,
+        business_structure=BusinessStructure.sole_proprietor,
+        monthly_gross_receipts=500,
+        monthly_business_expenses=200,
+        **kw,
+    )
+
+
+@pytest.mark.parametrize("round_total", [None, 500])
+def test_round_adding_a_business_keeps_the_carried_wages(round_total):
+    """The carried $3,000 never held the new $500 of receipts. Whether
+    the round leaves the total null or reports only the business, the
+    household is $3,000 wages + $300 net = $3,300."""
+    facts = IntakeFacts(monthly_gross_income=round_total)
+    merged = _carried().updated_with(facts, _business_round())
+    assert merged.monthly_gross_income == 3_500
+    assert merged.magi_income_monthly == 3_300
+    assert merged.eitc_earned_income_monthly == 3_300
+
+
+def test_round_adding_a_business_raises_a_carried_earned_figure_too():
+    merged = _carried(monthly_earned_income=3_000).updated_with(
+        IntakeFacts(), _business_round()
+    )
+    assert merged.monthly_earned_income == 3_500
+    assert merged.eitc_earned_income_monthly == 3_300
+
+
+def test_round_total_above_the_receipts_is_trusted_as_the_all_in_figure():
+    merged = _carried().updated_with(
+        IntakeFacts(monthly_gross_income=3_800), _business_round()
+    )
+    assert merged.monthly_gross_income == 3_800
+    assert merged.magi_income_monthly == 3_600
+
+
+def test_carried_business_without_receipts_is_not_counted_twice():
+    """The total already said it included the business, so the receipts
+    that arrive later are inside it, not on top of it."""
+    carried = _carried(is_self_employed=True)
+    merged = carried.updated_with(IntakeFacts(), _business_round())
+    assert merged.monthly_gross_income == 3_000
+    assert merged.magi_income_monthly == 2_800
+
+
+def test_corrected_receipts_move_the_total_by_the_difference():
+    carried = household(monthly_gross_income=3_500)  # receipts 500
+    merged = carried.updated_with(
+        IntakeFacts(), SupplementalFacts(monthly_gross_receipts=800)
+    )
+    assert merged.monthly_gross_income == 3_800
+
+
+def test_round_adding_an_s_corp_does_not_touch_the_total():
+    merged = _carried().updated_with(
+        IntakeFacts(),
+        SupplementalFacts(
+            is_self_employed=True,
+            business_structure=BusinessStructure.s_corp,
+            monthly_gross_receipts=9_000,
+        ),
+    )
+    assert merged.monthly_gross_income == 3_000
+
+
+def test_round_with_no_receipts_leaves_the_totals_alone():
+    merged = _carried().updated_with(
+        IntakeFacts(), SupplementalFacts(monthly_housing_cost=900)
+    )
+    assert merged.monthly_gross_income == 3_000
