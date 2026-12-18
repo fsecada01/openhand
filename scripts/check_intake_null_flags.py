@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 ELDERLY = "has_elderly_or_disabled"  # IntakeFacts (intake pass)
 SELF_EMP = "is_self_employed"  # SupplementalFacts (supplemental pass)
+SSDI = "receives_ssdi"  # IntakeFacts (intake pass); SSDI never sets ELDERLY
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,11 @@ STORIES = [
         "B",
         "I live alone in Oregon and I get SSDI, about $1,300 a month, "
         "which is all I have. The heating bill is more than I can pay.",
-        {ELDERLY: True, SELF_EMP: None},
+        # SSDI is extracted into `receives_ssdi`; the combined flag
+        # stays null by design (app/schemas.py `snap_elderly_or_disabled`
+        # adds the SSDI rule for SNAP), so a model that follows the
+        # "extract ONLY stated facts" rule passes here.
+        {ELDERLY: None, SELF_EMP: None, SSDI: True},
     ),
     Story(
         "B3",
@@ -141,12 +146,23 @@ class Spy:
             raise
 
 
-def _label(value: bool | None) -> str:
+def _label(value: bool | None | str) -> str:
+    if isinstance(value, str):
+        return value
     return "null" if value is None else str(value).lower()
 
 
-def run_story(story: Story, spy_factory) -> tuple[dict, list[str]]:
-    """Run intake + supplemental once; return (values, api_errors)."""
+def run_story(
+    story: Story, spy_factory
+) -> tuple[dict, list[str], list[str]]:
+    """Run intake + supplemental once.
+
+    Returns (values, api_errors, missing_required), where `values`
+    covers every key in `story.expected` (intake facts first, then
+    supplemental) and `missing_required` is intake's own
+    REQUIRED_FIELDS bookkeeping — a null flag only counts when the
+    rest of the extraction landed (see the Spy docstring).
+    """
     from app.llm import intake, supplemental
 
     spy = spy_factory()
@@ -155,17 +171,19 @@ def run_story(story: Story, spy_factory) -> tuple[dict, list[str]]:
 
     facts = intake.extract(story.text)
     extra = supplemental.extract_supplemental(story.text)
-    values = {
-        ELDERLY: getattr(facts, ELDERLY),
-        SELF_EMP: getattr(extra, SELF_EMP),
-    }
-    return values, spy.errors
+    values = {}
+    for name in story.expected:
+        source = facts if hasattr(facts, name) else extra
+        values[name] = getattr(source, name)
+    return values, spy.errors, list(facts.missing_required)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--runs", type=int, default=2, help="runs per story")
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be at least 1 (0 or fewer checks nothing)")
 
     import anthropic
 
@@ -181,36 +199,66 @@ def main() -> int:
     print(f"model: {config.ANTHROPIC_MODEL}  runs/story: {args.runs}")
     rows = []
     api_failures = 0
+    exit_code = 0
+    stopped = False
     for story in STORIES:
         for run in range(1, args.runs + 1):
             try:
-                values, errors = run_story(story, lambda: Spy(real))
+                values, errors, missing = run_story(story, lambda: Spy(real))
             except anthropic.AuthenticationError:
-                print("The API key was rejected (401); nothing was checked.")
-                return 2
+                print(
+                    "The API key was rejected (401); stopping and printing "
+                    "what was checked so far."
+                )
+                exit_code = 2
+                stopped = True
+                break
+            except Exception as exc:
+                # 429/500/529, connection drops, a bad ANTHROPIC_MODEL,
+                # etc.: record the run as an API error and keep going so
+                # one failure neither hides the rows already collected
+                # nor looks like a model-field failure (exit 1).
+                api_failures += 1
+                for name, expected in story.expected.items():
+                    rows.append(
+                        (story, run, name, expected, "—", [type(exc).__name__], [])
+                    )
+                continue
             api_failures += len(errors)
             for name, expected in story.expected.items():
-                got = values[name]
-                rows.append((story, run, name, expected, got, errors))
+                rows.append(
+                    (story, run, name, expected, values[name], errors, missing)
+                )
+        if stopped:
+            break
 
     print()
     header = f"{'story':<6}{'grp':<4}{'run':<4}{'field':<26}"
     print(header + f"{'expected':<10}{'got':<8}result")
     failed = 0
-    for story, run, name, expected, got, errors in rows:
-        ok = got is expected and not errors
+    for story, run, name, expected, got, errors, missing in rows:
+        # A null flag only counts when the rest of the extraction
+        # landed: if intake came back with required fields missing, the
+        # story was not actually understood (Spy docstring).
+        ok = got is expected and not errors and not missing
         failed += not ok
+        note = ""
+        if errors:
+            note += " (API error: " + ",".join(errors) + ")"
+        if missing:
+            note += " (intake incomplete: missing " + ",".join(missing) + ")"
         print(
             f"{story.id:<6}{story.group:<4}{run:<4}{name:<26}"
             f"{_label(expected):<10}{_label(got):<8}"
-            f"{'PASS' if ok else 'FAIL'}"
-            f"{' (API error: ' + ','.join(errors) + ')' if errors else ''}"
+            f"{'PASS' if ok else 'FAIL'}{note}"
         )
 
     print(
         f"\n{len(rows) - failed}/{len(rows)} field checks passed, "
         f"{api_failures} API errors"
     )
+    if exit_code:
+        return exit_code
     return 1 if failed else 0
 
 
