@@ -41,6 +41,14 @@
    | selectattr("status.value", "equalto", "likely_eligible") | list %}
 {% set worth = determinations
    | selectattr("status.value", "equalto", "possibly_eligible") | list %}
+{# SNAP only: its "undetermined" means the result turns on a fact we
+   asked for or a deduction we don't estimate, and the reason text says
+   to apply or ask the SNAP office. Medicaid's and Medicare's
+   "undetermined" mean a state rule or a waiting period, not "apply". #}
+{% set check = determinations
+   | selectattr("program", "equalto", "snap")
+   | selectattr("status.value", "equalto", "undetermined") | list %}
+{% set steps = strong + worth + check %}
 <div class="card bg-base-100 shadow-lg mb-6 border-t-4 border-dashed
             border-t-primary">
   <div class="card-body">
@@ -52,9 +60,9 @@
         or screenshot it.</span>
     </div>
 
-    {% if strong or worth %}
+    {% if steps %}
     <ol class="mt-3 space-y-4">
-      {% for d in strong + worth %}
+      {% for d in steps %}
       <li class="grid grid-cols-[auto_1fr] gap-3">
         {# Body font here, not Fraunces — its oldstyle figures hang
            below the baseline and read as lowercase inside circles.
@@ -95,7 +103,7 @@
         <span class="flex h-8 w-8 items-center justify-center
                      rounded-full bg-base-200 font-bold"
               aria-hidden="true">
-          {{ (strong + worth) | length + 1 }}</span>
+          {{ steps | length + 1 }}</span>
         <div>
           <p class="font-semibold leading-snug">
             Stuck on any of these? Call 211.

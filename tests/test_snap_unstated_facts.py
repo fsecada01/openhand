@@ -471,3 +471,94 @@ def test_gross_limit_reason_shows_cents_just_over():
     )
     assert d.status == Status.likely_ineligible
     assert "$2,960.01" in " ".join(d.reasons)
+
+
+# --- S-Corp receipts are the company's revenue, not the owner's pay ---------
+
+
+def test_s_corp_receipts_without_wages_or_k1_keep_the_stated_total():
+    """Business receipts alone say nothing about what the owner takes
+    home, so they must not replace the household's stated income.
+
+    CA, 1 person, $1,500 stated; the company took in $4,000. Judged on
+    the receipts this was a firm "no" over the $1,729 gross limit.
+    """
+    for flag in (None, True):
+        sup = {
+            "business_structure": "s_corp",
+            "monthly_gross_receipts": 4_000,
+            "monthly_business_expenses": 0,
+        }
+        if flag is not None:
+            sup["is_self_employed"] = flag
+        d = snap(
+            {
+                "state": "CA",
+                "household_size": 1,
+                "monthly_gross_income": 1_500,
+                "monthly_earned_income": 1_500,
+                "has_elderly_or_disabled": False,
+            },
+            sup,
+        )
+        assert d.status == Status.likely_eligible, flag
+        assert any("$1,500" in r for r in d.reasons), flag
+        assert not any("$4,000" in r for r in d.reasons), flag
+
+
+def test_s_corp_wages_still_beat_the_stated_total():
+    d = snap(
+        {
+            "state": "CA",
+            "household_size": 1,
+            "monthly_gross_income": 9_000,
+            "has_elderly_or_disabled": False,
+        },
+        {
+            "business_structure": "s_corp",
+            "monthly_w2_wages_from_business": 1_200,
+            "monthly_gross_receipts": 4_000,
+        },
+    )
+    assert d.status == Status.likely_eligible
+    assert any("$1,200" in r for r in d.reasons)
+
+
+# --- SNAP "can't tell" still leads somewhere (round 4) ---------------------
+
+
+def test_undetermined_snap_gets_a_next_step_but_other_programs_do_not():
+    from app.engine import evaluate as run
+    from app.ui import catalog
+
+    p = IntakeExtraction(**oh(3_000, receives_ssdi=True)).to_profile(
+        SupplementalFacts()
+    )
+    determinations = run(p, AS_OF)
+    by_program = {d.program: d for d in determinations}
+    assert by_program["snap"].status == Status.undetermined
+    html = catalog.render("NextSteps", determinations=determinations)
+    assert "Check SNAP" in html
+    assert "Start the application" in html
+    undetermined_others = [
+        d.program_name
+        for d in determinations
+        if d.program != "snap" and d.status == Status.undetermined
+    ]
+    for name in undetermined_others:
+        assert f"Check {name}" not in html
+
+
+def test_next_steps_without_any_match_keeps_the_211_fallback():
+    from app.engine import evaluate as run
+    from app.ui import catalog
+
+    p = HouseholdProfile(
+        state="CA",
+        household_size=1,
+        monthly_gross_income=40_000,
+        has_elderly_or_disabled=False,
+    )
+    html = catalog.render("NextSteps", determinations=run(p, AS_OF))
+    assert "Check SNAP" not in html
+    assert "Call 211" in html

@@ -44,7 +44,9 @@ class HouseholdProfile(BaseModel):
     # None means "never asked / not stated", which is different from an
     # explicit False: SNAP must not give a firm "no" off an unasked
     # question (see app.engine.snap). SNAP reads it through
-    # `snap_elderly_or_disabled`, which adds the SSDI rule.
+    # `snap_elderly_or_disabled`, which adds the SSDI rule. That rule is
+    # SNAP's alone (7 CFR 271.2): other programs read this raw field,
+    # where None is falsy, and handle SSDI through `receives_ssdi`.
     has_elderly_or_disabled: bool | None = None
     is_pregnant: bool = False
     adult_age: int | None = Field(default=None, ge=0, le=130)

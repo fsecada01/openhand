@@ -24,6 +24,8 @@ wages), and, via the profile, whether an S-Corp owner is
 self-employed.
 """
 
+from typing import NamedTuple
+
 from app.engine import thresholds as t
 from app.schemas import (
     Determination,
@@ -67,38 +69,41 @@ def _money_pair(amount: float, limit: float) -> tuple[str, str]:
     return f"${amount:,.0f}", f"${limit:,.0f}"
 
 
-def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
-    """(income, earned income, earned income is only assumed).
+class _IncomeBasis(NamedTuple):
+    """What SNAP counts as the household's income, and how sure it is."""
+
+    income: float
+    earned: float
+    # True when no earned figure was stated and `earned` assumes all of
+    # `income` is earned, which may overstate the 20% deduction.
+    earned_assumed: bool
+
+
+def _income_basis(profile: HouseholdProfile) -> _IncomeBasis:
+    """Income SNAP counts, the earned part of it, and whether the
+    earned part is only assumed.
 
     SNAP counts NET self-employment income (gross receipts minus
-    business costs), never gross receipts — substitute it for gross
-    income whenever it's available. There's no sourced SNAP-specific
-    rule for the S-Corp wage/distribution split, so rather than
-    falling back to a stale monthly_gross_income figure that can
-    silently disagree with what Medicaid/EITC show for the same
-    household in the same report, S-Corp households use the same
-    MAGI-style total (W-2 wages + K-1 distributions) Medicaid uses
-    for the income tests — that's the actual money reaching the
-    household. Only the W-2 wages count toward the 20% earned-income
-    deduction, since K-1 distributions aren't earned income. An owner
-    who said they aren't self-employed is not treated as an S-Corp
-    owner (see `HouseholdProfile.uses_s_corp_income`).
+    business costs), never gross receipts, so a sole proprietor who
+    said they are self-employed is judged on net receipts. Federal
+    rules ADD that to any other earned income (7 CFR
+    273.11(a)(2)(i)); replacing the total with it would drop wages.
+    Until Medicaid, EITC and SNAP all add it properly (issue #85),
+    net receipts replace the total only when `is_self_employed` is
+    True, and an unstated flag keeps the stated total.
 
-    Net receipts replace the household's income only when
-    `is_self_employed` is True. Federal rules ADD net self-employment
-    income to any other earned income (7 CFR 273.11(a)(2)(i)), so
-    swapping it in for total income would drop wages for a household
-    that has both and never said it is self-employed. Until the three
-    programs add it properly (tracked separately), an unstated flag
-    keeps the stated total.
+    An S-Corp owner is different: the corporation's receipts are not
+    the owner's income, what reaches the household is W-2 wages plus
+    K-1 distributions. When either is stated, SNAP uses the same
+    MAGI-style total Medicaid uses (`magi_income_monthly`) so the
+    programs agree in one report. Only wages are earned income, so
+    distributions get no 20% deduction. When neither is stated there
+    is nothing to split, and the stated total stands. An owner who
+    said they aren't self-employed is not treated as an S-Corp owner
+    (see `HouseholdProfile.uses_s_corp_income`).
 
-    The last element is True when no earned figure was stated (the
-    plain-income path with no `monthly_earned_income`, or an S-Corp
-    owner who stated neither W-2 wages, distributions nor an earned
-    figure): all income is assumed earned, which may overstate the 20%
-    deduction. An
-    S-Corp owner who stated distributions but no wages has no earned
-    income in the figure at all.
+    Without a stated earned figure, all income is assumed earned and
+    the caller tests the opposite reading too.
     """
     self_employed_net = profile.self_employment_net_monthly
     is_s_corp = profile.uses_s_corp_income
@@ -107,27 +112,29 @@ def _income_basis(profile: HouseholdProfile) -> tuple[float, float, bool]:
         and not is_s_corp
         and self_employed_net is not None
     ):
-        return self_employed_net, self_employed_net, False
-    if is_s_corp:
+        return _IncomeBasis(self_employed_net, self_employed_net, False)
+    wages = profile.monthly_w2_wages_from_business
+    k1 = profile.monthly_k1_distributions
+    if is_s_corp and (wages is not None or k1 is not None):
         income = profile.magi_income_monthly
-        wages = profile.monthly_w2_wages_from_business
-        if wages is None and profile.monthly_k1_distributions is not None:
-            # Only distributions were stated, and `income` is just that
-            # figure (no wages are in it), so none of it is earned.
-            return income, 0.0, False
         if wages is None:
-            # Neither wages nor distributions stated: `income` is the
-            # stated total. If the household stated how much of it is
-            # earned, use that, the way the plain-income path does. If
-            # not, unstated W-2 wages are not $0: assume all of it is
-            # earned and let the two-reading check test the opposite.
-            earned = min(profile.earned, income)
-            return income, earned, profile.monthly_earned_income is None
-        return income, profile.eitc_earned_income_monthly, False
-    return (
+            # Only distributions were stated, and `income` is just
+            # that figure, so none of it is earned.
+            return _IncomeBasis(income, 0.0, False)
+        return _IncomeBasis(income, profile.eitc_earned_income_monthly, False)
+    return _IncomeBasis(
         profile.monthly_gross_income,
         profile.earned,
         profile.monthly_earned_income is None,
+    )
+
+
+def _limits(profile: HouseholdProfile, year: t.SnapYear) -> tuple[int, int]:
+    """(gross income limit, net income limit) for the household size."""
+    size = profile.household_size
+    return (
+        t.snap_limit(year.gross_monthly, year.gross_each_additional, size),
+        t.snap_limit(year.net_monthly, year.net_each_additional, size),
     )
 
 
@@ -148,10 +155,7 @@ def _assess(
 
     size = profile.household_size
     who = _people(size)
-    gross_limit = t.snap_limit(
-        year.gross_monthly, year.gross_each_additional, size
-    )
-    net_limit = t.snap_limit(year.net_monthly, year.net_each_additional, size)
+    gross_limit, net_limit = _limits(profile, year)
     max_allotment = t.snap_limit(
         year.max_allotment, year.allotment_each_additional, size
     )
@@ -338,31 +342,32 @@ def _screen_known(
             ],
         )
 
-    income, earned, earned_assumed = _income_basis(profile)
-    det, est_net = _assess(profile, year, elderly, income, earned)
-    if not earned_assumed:
+    basis = _income_basis(profile)
+    det, est_net = _assess(profile, year, elderly, basis.income, basis.earned)
+    if not basis.earned_assumed:
         return det
 
     # No earned-income figure was stated, so `earned` above assumed all
     # of it is earned. The opposite assumption (none of it is) takes no
     # 20% deduction. When the two readings disagree, say so rather than
     # let a guess decide.
-    det_none, est_net_none = _assess(profile, year, elderly, income, 0)
+    det_none, est_net_none = _assess(profile, year, elderly, basis.income, 0)
     if det_none.status == det.status:
         return det
     size = profile.household_size
-    net_limit = t.snap_limit(year.net_monthly, year.net_each_additional, size)
+    _, net_limit = _limits(profile, year)
     all_text, limit_text = _money_pair(est_net, net_limit)
     none_text, _ = _money_pair(est_net_none, net_limit)
-    # An elderly/disabled reading never returns possibly_eligible, and
-    # one with neither reading firmly eligible is, at best, the same
-    # "can't tell" the engine reports for any such household over the
-    # net limit. Don't let the collapse raise it above either reading.
-    firmly_eligible = Status.likely_eligible in (det.status, det_none.status)
+    # The readings disagree, so neither is firm. Only call it "possibly"
+    # when at least one reading says the household may qualify; if the
+    # best either can say is "can't tell" (an elderly household over
+    # the net limit in one reading, past the ceiling in the other),
+    # that is all the combined result can say either.
+    may_qualify = {Status.likely_eligible, Status.possibly_eligible}
     status = (
-        Status.undetermined
-        if elderly and not firmly_eligible
-        else Status.possibly_eligible
+        Status.possibly_eligible
+        if may_qualify & {det.status, det_none.status}
+        else Status.undetermined
     )
     return _screen_det(
         year,
@@ -465,12 +470,10 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
         # test — so state where the income stands relative to the
         # limit that doesn't apply to them, rather than reusing the
         # flat gross-limit reason under a "may still qualify" status.
-        income, _, _ = _income_basis(profile)
-        size = profile.household_size
-        gross_limit = t.snap_limit(
-            year.gross_monthly, year.gross_each_additional, size
+        gross_limit, _ = _limits(profile, year)
+        income_text, gross_text = _money_pair(
+            _income_basis(profile).income, gross_limit
         )
-        income_text, gross_text = _money_pair(income, gross_limit)
         base_reasons = [
             f"Monthly income {income_text} is above the {gross_text} "
             "gross limit (130% of poverty) for households without an "
