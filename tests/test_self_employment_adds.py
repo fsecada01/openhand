@@ -177,7 +177,9 @@ def test_medicaid_adds_net_business_income_to_wages():
     )
     assert medicaid.screen_adult(p).status == Status.likely_ineligible
     # Children: 200% of FPL is $4,553.33, so $3,400 is well inside.
-    assert medicaid.screen_children(p).status == Status.likely_eligible
+    kids = medicaid.screen_children(p)
+    assert kids is not None
+    assert kids.status == Status.likely_eligible
 
 
 def test_eitc_adds_net_business_income_to_wages():
