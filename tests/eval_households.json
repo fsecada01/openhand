@@ -274,7 +274,7 @@
     },
     {
       "name": "ca_s_corp_receipts_only_all_programs_read_the_stated_total",
-      "note": "Company receipts (4000) are not the owner's pay and no W-2 wages or K-1 were stated, so all three read the stated 1500. SNAP FY2027 gross limit for 1 = 1729 and net = 1500 - 217 - 0.2 x 1500 = 983 (limit 1330). Medicaid: 2026 FPL for 1 = 15960 / 12 = 1330; 138% = 1835.40. EITC (childless, age 30): 1500 x 12 = 18000, under the 19540 limit; credit = 664 - 0.0765 x (18000 - 10860) = 117.",
+      "note": "Company receipts (4000) are not the owner's pay and no W-2 wages or K-1 were stated, so all three read the stated 1500. SNAP FY2027 gross limit for 1 = 1729 and net = 1500 - 217 - 0.2 x 1500 = 983 (limit 1330). Medicaid: 2026 FPL for 1 = 15960 / 12 = 1330; 138% = 1835.40. EITC (childless, age 30): 1500 x 12 = 18000, under the 19540 limit; credit = 664 - 0.0765 x (18000 - 10860) = about 118.",
       "as_of": "2027-02-01",
       "profile": {
         "state": "CA", "household_size": 1,

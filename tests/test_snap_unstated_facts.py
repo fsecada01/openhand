@@ -194,8 +194,9 @@ def test_unstated_self_employment_flag_does_not_drop_wages():
     """$3,000 of wages plus $500 of business receipts is not $500.
 
     7 CFR 273.11(a)(2)(i) adds net self-employment income to other
-    earned income. With the flag unstated the stated total stands, so
-    the household is judged on $3,500, above the CA limit for 3.
+    earned income. The $3,500 total already holds the $500 receipts,
+    with no expenses, so the household is judged on $3,000 plus $500
+    of net, above the CA limit for 3, whatever the flag says.
     """
     d = snap(
         {

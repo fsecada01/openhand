@@ -45,10 +45,11 @@ def estimate_credit(
 def half_self_employment_tax(profile: HouseholdProfile) -> float:
     """Annual deductible half of self-employment tax, or 0.
 
-    Applies where net profit stands in for earned income: gross
-    receipts were reported and the business isn't an S-Corp (an
-    S-Corp owner's W-2 wages carry payroll tax, not self-employment
-    tax, and K-1 distributions carry neither).
+    Applies where net profit counts as earned income: gross receipts
+    were reported, the business isn't an S-Corp (an S-Corp owner's W-2
+    wages carry payroll tax, not self-employment tax, and K-1
+    distributions carry neither), and the person didn't say they
+    aren't self-employed.
     """
     if profile.uses_s_corp_income:
         return 0.0
@@ -86,9 +87,11 @@ def _det(year: t.EitcYear, status, reasons, benefit=None):
 
 
 def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
-    # S-Corp: only W-2 wages count as earned income (K-1 distributions
-    # are explicitly excluded by the IRS). Sole proprietor/1099: net
-    # profit, not gross receipts. Everyone else: unchanged.
+    # S-Corp with wages or K-1 stated: only W-2 wages count as earned
+    # income (K-1 distributions are explicitly excluded by the IRS).
+    # Sole proprietor/1099: net profit ADDED to other earned income,
+    # not receipts and not instead of wages. Everyone else (including
+    # an S-Corp owner with neither stated): the stated figures.
     # Self-employed: net profit less the deductible half of
     # self-employment tax, for both earned income and AGI.
     se_deduction = half_self_employment_tax(profile)
@@ -120,9 +123,9 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
     limit = (
         bracket.completed_phaseout_mfj if is_mfj else bracket.completed_phaseout
     )
-    # Self-employed/S-Corp households: use the same MAGI-style figure
-    # as Medicaid (falls back to unchanged monthly_gross_income when
-    # not self-employed) rather than raw gross receipts.
+    # Use the same MAGI-style figure as Medicaid (other income plus
+    # net business profit; the stated total when there is no business
+    # to net) rather than raw gross receipts.
     annual = profile.magi_income_monthly * 12 - se_deduction
 
     if kids == 0:

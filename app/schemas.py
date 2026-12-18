@@ -37,7 +37,19 @@ class HouseholdProfile(BaseModel):
 
     state: str = Field(min_length=2, max_length=2)
     household_size: int = Field(ge=1, le=20)
-    monthly_gross_income: float = Field(ge=0)
+    # ONE meaning: everything the household takes in each month before
+    # taxes, with business income counted at GROSS receipts (before
+    # business expenses). When `monthly_gross_receipts` is also given,
+    # the receipts are already inside this total; see
+    # `non_business_income_monthly`.
+    monthly_gross_income: float = Field(
+        ge=0,
+        description="Total household income per month before taxes. "
+        "Business income counts at gross receipts, so receipts given "
+        "in `monthly_gross_receipts` are already included.",
+    )
+    # The part of the total that comes from work, wages and business
+    # receipts together, so it is never more than the total.
     monthly_earned_income: float | None = Field(default=None, ge=0)
     num_children: int = Field(default=0, ge=0)
     filing_status: FilingStatus = FilingStatus.single
@@ -119,12 +131,29 @@ class HouseholdProfile(BaseModel):
 
     @property
     def self_employment_net_monthly(self) -> float | None:
-        """Net profit (gross receipts minus business expenses).
+        """Net business profit (gross receipts minus business expenses)
+        that counts as income, else None.
 
-        None when no gross receipts were reported — callers fall back
-        to the household's plain income fields in that case.
+        None when no receipts were stated, and also when the receipts
+        are not the household's own business income: an S-Corp owner's
+        receipts are the company's revenue (what reaches the owner is
+        W-2 wages plus K-1 distributions), and someone who said they
+        are not self-employed has told us to ignore the business.
+        Callers fall back to the stated total in those cases.
+
+        This is the tax-style net: stated expenses only. SNAP's own
+        definition of net also counts principal payments on business
+        assets as costs of producing income (7 CFR 273.11(a)(1)),
+        which the tax programs do not allow; the screener has no field
+        for it, so all three programs share this figure. A household
+        that lists those payments as expenses is read right by SNAP and
+        slightly low by Medicaid and EITC (issue #85, decision 2).
         """
-        if self.monthly_gross_receipts is None:
+        if (
+            self.monthly_gross_receipts is None
+            or self.is_self_employed is False
+            or self.business_structure == BusinessStructure.s_corp
+        ):
             return None
         return max(
             self.monthly_gross_receipts - (self.monthly_business_expenses or 0),
@@ -132,38 +161,81 @@ class HouseholdProfile(BaseModel):
         )
 
     @property
+    def non_business_income_monthly(self) -> float:
+        """The stated total with the business receipts taken out of it.
+
+        `monthly_gross_income` already includes the receipts, so the
+        income that is not the business's is the total less receipts.
+        A total below the receipts means only the business was stated
+        (a sole proprietor giving their own net or take-home), which
+        leaves nothing else, never a negative.
+        """
+        if self.self_employment_net_monthly is None:
+            return self.monthly_gross_income
+        return max(
+            self.monthly_gross_income - (self.monthly_gross_receipts or 0),
+            0,
+        )
+
+    @property
+    def non_business_earned_monthly(self) -> float:
+        """Earned income that is not the business's, receipts removed.
+
+        A stated earned figure counts the receipts too, so they come
+        out here, and it can never exceed the non-business income.
+        With no earned figure all non-business income is assumed
+        earned (callers test the other reading separately).
+        """
+        if self.self_employment_net_monthly is None:
+            return self.earned
+        return min(
+            max(self.earned - (self.monthly_gross_receipts or 0), 0),
+            self.non_business_income_monthly,
+        )
+
+    @property
+    def s_corp_pay_stated(self) -> bool:
+        """True when an S-Corp owner gave W-2 wages or K-1 distributions,
+        the two figures that say what the company pays them.
+        """
+        return self.uses_s_corp_income and (
+            self.monthly_w2_wages_from_business is not None
+            or self.monthly_k1_distributions is not None
+        )
+
+    @property
     def magi_income_monthly(self) -> float:
         """Medicaid MAGI income, self-employment/S-Corp aware.
 
-        S-Corp: shareholder W-2 wages AND K-1 distributions both count
-        toward MAGI. Sole proprietor/1099: net profit, not gross
-        receipts. Anyone else: unchanged monthly_gross_income.
+        S-Corp, wages or K-1 stated: both count toward MAGI. S-Corp
+        with neither stated: the stated total stands (the receipts are
+        the company's, not the owner's). Sole proprietor/1099: other
+        income plus net profit, so wages are not dropped (42 CFR
+        435.603(e)). Anyone else: the stated total.
         """
-        if self.uses_s_corp_income and (
-            self.monthly_w2_wages_from_business is not None
-            or self.monthly_k1_distributions is not None
-        ):
+        if self.s_corp_pay_stated:
             return (self.monthly_w2_wages_from_business or 0) + (
                 self.monthly_k1_distributions or 0
             )
-        if self.self_employment_net_monthly is not None:
-            return self.self_employment_net_monthly
-        return self.monthly_gross_income
+        return self.non_business_income_monthly + (
+            self.self_employment_net_monthly or 0
+        )
 
     @property
     def eitc_earned_income_monthly(self) -> float:
         """EITC "earned income", self-employment/S-Corp aware.
 
-        S-Corp: ONLY W-2 wages count — K-1 distributions are
-        explicitly excluded from EITC earned income by the IRS.
-        Sole proprietor/1099: net profit, not gross receipts. Anyone
-        else: unchanged `.earned`.
+        S-Corp, wages or K-1 stated: ONLY W-2 wages count, K-1
+        distributions are explicitly excluded by the IRS. S-Corp with
+        neither stated: the stated earned income stands, as it does
+        for SNAP and Medicaid. Sole proprietor/1099: other earned
+        income plus net profit. Anyone else: unchanged `.earned`.
         """
-        if self.uses_s_corp_income:
+        if self.s_corp_pay_stated:
             return self.monthly_w2_wages_from_business or 0
-        if self.self_employment_net_monthly is not None:
-            return self.self_employment_net_monthly
-        return self.earned
+        return self.non_business_earned_monthly + (
+            self.self_employment_net_monthly or 0
+        )
 
     def updated_with(
         self,
@@ -218,12 +290,14 @@ class IntakeFacts(BaseModel):
     monthly_gross_income: float | None = Field(
         default=None,
         description="Total household income per month before taxes, "
-        "in dollars. Convert annual/weekly amounts to monthly.",
+        "in dollars, from every source. Business income counts at "
+        "gross receipts, before business expenses. Convert "
+        "annual/weekly amounts to monthly.",
     )
     monthly_earned_income: float | None = Field(
         default=None,
-        description="Portion of monthly income from work (wages or "
-        "self-employment), if distinguishable.",
+        description="Portion of monthly_gross_income from work (wages "
+        "and business receipts together), if distinguishable.",
     )
     num_children: int | None = Field(
         default=None, description="Children under 19 in the household."
@@ -309,8 +383,9 @@ class SupplementalSelfEmploymentFacts(BaseModel):
 
     is_self_employed: bool | None = Field(
         default=None,
-        description="True if the person's income comes from their "
-        "own business rather than an employer.",
+        description="True if any of the person's income comes from "
+        "their own business, alone or on top of a job. False only if "
+        "they say they have no business income.",
     )
     business_structure: BusinessStructure | None = Field(
         default=None,
@@ -320,7 +395,8 @@ class SupplementalSelfEmploymentFacts(BaseModel):
     monthly_gross_receipts: float | None = Field(
         default=None,
         description="Total business revenue per month before "
-        "expenses, for a sole proprietor/1099 contractor.",
+        "expenses, for a sole proprietor/1099 contractor or a side "
+        "business. Already counted inside monthly_gross_income.",
     )
     monthly_business_expenses: float | None = Field(
         default=None,

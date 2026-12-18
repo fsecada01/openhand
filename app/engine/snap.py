@@ -77,6 +77,10 @@ class _IncomeBasis(NamedTuple):
     # True when no earned figure was stated and `earned` assumes all of
     # `income` is earned, which may overstate the 20% deduction.
     earned_assumed: bool
+    # The part of `income` that is earned however the rest is read:
+    # net business profit is always earned. The pessimistic reading of
+    # an unstated earned figure keeps its 20% deduction.
+    earned_floor: float = 0.0
 
 
 def _income_basis(profile: HouseholdProfile) -> _IncomeBasis:
@@ -84,13 +88,18 @@ def _income_basis(profile: HouseholdProfile) -> _IncomeBasis:
     earned part is only assumed.
 
     SNAP counts NET self-employment income (gross receipts minus
-    business costs), never gross receipts, so a sole proprietor who
-    said they are self-employed is judged on net receipts. Federal
-    rules ADD that to any other earned income (7 CFR
-    273.11(a)(2)(i)); replacing the total with it would drop wages.
-    Until Medicaid, EITC and SNAP all add it properly (issue #85),
-    net receipts replace the total only when `is_self_employed` is
-    True, and an unstated flag keeps the stated total.
+    business costs), never gross receipts, and ADDS it to any other
+    earned income (7 CFR 273.11(a)(2)(i)). `monthly_gross_income` is
+    the all-in total with the receipts inside it, so the profile
+    swaps the receipts for their net (`magi_income_monthly`): wages
+    stay, and a side business adds only its profit. Net business
+    profit is earned income, which is why `earned_floor` carries it.
+
+    "Net" is tax-style here, stated expenses only. SNAP also lets a
+    household count principal payments on business assets as costs
+    (7 CFR 273.11(a)(1)), which the tax programs don't; a household
+    that lists such payments as expenses is read right here and a
+    little low by Medicaid and EITC (issue #85, decision 2).
 
     An S-Corp owner is different: the corporation's receipts are not
     the owner's income, what reaches the household is W-2 wages plus
@@ -98,34 +107,27 @@ def _income_basis(profile: HouseholdProfile) -> _IncomeBasis:
     MAGI-style total Medicaid uses (`magi_income_monthly`) so the
     programs agree in one report. Only wages are earned income, so
     distributions get no 20% deduction. When neither is stated there
-    is nothing to split, and the stated total stands. An owner who
-    said they aren't self-employed is not treated as an S-Corp owner
-    (see `HouseholdProfile.uses_s_corp_income`).
+    is nothing to split, and the stated total stands in all three
+    programs. An owner who said they aren't self-employed gets no
+    business adjustment at all, receipts included (see
+    `HouseholdProfile.self_employment_net_monthly`).
 
     Without a stated earned figure, all income is assumed earned and
     the caller tests the opposite reading too.
     """
-    self_employed_net = profile.self_employment_net_monthly
-    is_s_corp = profile.uses_s_corp_income
-    if (
-        profile.is_self_employed
-        and not is_s_corp
-        and self_employed_net is not None
-    ):
-        return _IncomeBasis(self_employed_net, self_employed_net, False)
-    wages = profile.monthly_w2_wages_from_business
-    k1 = profile.monthly_k1_distributions
-    if is_s_corp and (wages is not None or k1 is not None):
+    if profile.s_corp_pay_stated:
         income = profile.magi_income_monthly
-        if wages is None:
+        if profile.monthly_w2_wages_from_business is None:
             # Only distributions were stated, and `income` is just
             # that figure, so none of it is earned.
             return _IncomeBasis(income, 0.0, False)
         return _IncomeBasis(income, profile.eitc_earned_income_monthly, False)
+    net = profile.self_employment_net_monthly
     return _IncomeBasis(
-        profile.monthly_gross_income,
-        profile.earned,
+        profile.magi_income_monthly,
+        profile.eitc_earned_income_monthly,
         profile.monthly_earned_income is None,
+        net or 0.0,
     )
 
 
@@ -348,10 +350,12 @@ def _screen_known(
         return det
 
     # No earned-income figure was stated, so `earned` above assumed all
-    # of it is earned. The opposite assumption (none of it is) takes no
-    # 20% deduction. When the two readings disagree, say so rather than
-    # let a guess decide.
-    det_none, est_net_none = _assess(profile, year, elderly, basis.income, 0)
+    # of it is earned. The opposite assumption (none of it is, apart
+    # from business profit) takes a smaller 20% deduction. When the
+    # two readings disagree, say so rather than let a guess decide.
+    det_none, est_net_none = _assess(
+        profile, year, elderly, basis.income, basis.earned_floor
+    )
     if det_none.status == det.status:
         return det
     size = profile.household_size
@@ -369,6 +373,12 @@ def _screen_known(
         if may_qualify & {det.status, det_none.status}
         else Status.undetermined
     )
+    # Business profit is earned however the rest is read.
+    none_case = (
+        "if only your business profit is"
+        if basis.earned_floor > 0
+        else "if none is"
+    )
     return _screen_det(
         year,
         status,
@@ -376,7 +386,7 @@ def _screen_known(
             "Your result depends on how much of your income comes "
             "from a job. Wages get a 20% deduction that pensions, "
             "benefits, and child support don't. If all of it is from "
-            f"work, estimated net income is {all_text}; if none is, "
+            f"work, estimated net income is {all_text}; {none_case}, "
             f"it is {none_text}. The net limit for {_people(size)} "
             f"is {limit_text}/month.",
             "Tell us how much of it is from work to firm this up.",
