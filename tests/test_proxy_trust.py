@@ -13,6 +13,7 @@ import logging
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import config
@@ -40,15 +41,17 @@ TRUSTED_PROXY = "127.0.0.1"
 def _shipped_trust_default():
     """Return the test proxy address, pinning the trust setting the app
     ships with instead of adapting to whatever FORWARDED_ALLOW_IPS the
-    environment happens to set — otherwise a developer shell, CI env or
-    stack.env value silently changes what these tests verify."""
+    environment happens to set. A developer shell or stack.env that
+    sets its own list skips these tests rather than failing them: they
+    verify the shipped default, not a deployment's value."""
     trusted = config.FORWARDED_ALLOW_IPS
-    assert [host.strip() for host in trusted.split(",") if host.strip()] == [
+    if [host.strip() for host in trusted.split(",") if host.strip()] != [
         TRUSTED_PROXY
-    ], (
-        "these tests verify the shipped default FORWARDED_ALLOW_IPS "
-        f"(loopback only); this environment sets {trusted!r}"
-    )
+    ]:
+        pytest.skip(
+            "these tests verify the shipped default FORWARDED_ALLOW_IPS "
+            f"(loopback only); this environment sets {trusted!r}"
+        )
     return TRUSTED_PROXY
 
 
@@ -213,6 +216,7 @@ def test_uvicorn_access_output_contains_no_client_address():
     """
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
+    saved_streams = []
     try:
         configure_logging()
         # The record below is INFO: make sure the app-wide level is
@@ -221,6 +225,7 @@ def test_uvicorn_access_output_contains_no_client_address():
         stream = io.StringIO()
         for handler in root.handlers:
             if hasattr(handler, "stream"):
+                saved_streams.append((handler, handler.stream))
                 handler.stream = stream
         # uvicorn/protocols/http/h11_impl.py logs exactly this shape,
         # client address first:
@@ -235,6 +240,8 @@ def test_uvicorn_access_output_contains_no_client_address():
         )
         output = stream.getvalue()
     finally:
+        for handler, original in saved_streams:
+            handler.stream = original
         root.handlers = saved_handlers
         root.setLevel(saved_level)
     assert "203.0.113.9" not in output, (
@@ -267,3 +274,42 @@ def test_readme_documents_forwarded_allow_ips():
     assert re.search(r"[`\"']\*[`\"']", window), (
         "the README must warn against setting FORWARDED_ALLOW_IPS to *"
     )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "*",
+        "127.0.0.1, *",
+        "0.0.0.0/0",
+        "::/0",
+        "10.0.0.1, 0.0.0.0/0",
+        "traefik",
+        "",
+        "   ",
+        "127.0.0.1,",
+        "127.0.0.1, not-an-address",
+    ],
+)
+def test_forwarded_allow_ips_rejects_trust_everyone_and_unusable_values(value):
+    """The startup guard must refuse every value that trusts every
+    visitor (`*` or an all-address network such as 0.0.0.0/0) and every
+    value uvicorn would silently treat as trusting nobody (hostnames,
+    blanks, unparseable entries), which would put every visitor back in
+    one shared bucket with no log line."""
+    with pytest.raises(ValueError, match="FORWARDED_ALLOW_IPS"):
+        config._check_forwarded_allow_ips(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "127.0.0.1",
+        "10.0.0.1, 10.0.0.2",
+        "172.16.0.0/12",
+        "::1",
+        "fd00::/8",
+    ],
+)
+def test_forwarded_allow_ips_accepts_explicit_proxy_addresses(value):
+    assert config._check_forwarded_allow_ips(value) == value

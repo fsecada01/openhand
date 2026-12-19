@@ -39,7 +39,11 @@ app = FastAPI(
 # the request's client from X-Forwarded-For — but only when the request
 # comes from an address in FORWARDED_ALLOW_IPS (never "*"), so an
 # untrusted peer cannot reset its own bucket by rotating the header
-# (see the README's reverse-proxy section).
+# (see the README's reverse-proxy section). uvicorn installs the same
+# middleware from the same FORWARDED_ALLOW_IPS env var when it serves
+# the app; wrapping it here as well keeps the behaviour (and its tests)
+# independent of how the server is launched, at the cost of a harmless
+# second pass over the headers.
 app.add_middleware(
     ProxyHeadersMiddleware, trusted_hosts=config.FORWARDED_ALLOW_IPS
 )
