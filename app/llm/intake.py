@@ -59,8 +59,9 @@ Rules:
   is not an age. If only some ages were given ("three kids, one is
   5"), list just those. child_ages holds children under 19 — the same
   children num_children counts — so a child 19 or older goes in
-  adult_ages. When child_ages is known, num_children is at least that
-  many.
+  adult_ages. Set num_children only when the person stated a count;
+  never synthesize one from the ages listed. When a count was stated
+  and child_ages is known, the count is at least that many.
 - If the person names a city, you may set the state only when it is
   unambiguous (e.g. "Brooklyn" -> NY). Otherwise leave state null.
 - Never include names, phone numbers, or other identifying details in

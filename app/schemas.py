@@ -349,8 +349,10 @@ class HouseholdProfile(BaseModel):
             updates.update(supplemental.model_dump(exclude_none=True))
         if "state" in updates:
             updates["state"] = updates["state"].upper()
+        self._sanitize_age_lists(updates)
         self._keep_totals_holding_receipts(updates)
         self._drop_carried_ages_contradicting_count(updates)
+        self._lower_count_for_fresh_adult_ages(updates)
         return HouseholdProfile(**{**self.model_dump(), **updates})
 
     def _keep_totals_holding_receipts(self, updates: dict) -> None:
@@ -421,6 +423,48 @@ class HouseholdProfile(BaseModel):
         carried_under_19 = [a for a in self.child_ages or [] if a < 19]
         if len(carried_under_19) > stated:
             updates["child_ages"] = None
+
+    def _sanitize_age_lists(self, updates: dict) -> None:
+        """Keep only the ages the profile would accept, editing
+        `updates` in place.
+
+        The same guard `to_profile` applies via `_usable_ages`:
+        `IntakeFacts` deliberately carries no range or length limits,
+        so one impossible age from the model must not raise a
+        `ValidationError` inside the `HouseholdProfile` construction
+        below — the screen router catches any overlay failure and keeps
+        the carried profile, which would silently discard every other
+        fact the round stated. A list left with nothing usable means no
+        age was stated this round, so the key is dropped and the
+        carried list survives.
+        """
+        for field in ("child_ages", "adult_ages"):
+            if field in updates:
+                usable = _usable_ages(updates[field])
+                if usable is None:
+                    del updates[field]
+                else:
+                    updates[field] = usable
+
+    def _lower_count_for_fresh_adult_ages(self, updates: dict) -> None:
+        """Let fresh ages that show no minors retire the carried count,
+        editing `updates` in place.
+
+        The mirror of `_drop_carried_ages_contradicting_count`: a round
+        that restates the children's ages ("actually the two kids you
+        told me about are 22 and 25 now") replaces the carried list,
+        and `_children_cover_stated_ages` only ever RAISES `num_children`
+        (ages can be partial), so without this the carried count of
+        minors would stand against a fresh list with no minors — a
+        self-contradictory profile the engine screens wrong, since it
+        reads `num_children` directly. Only when the round states no
+        count itself: a stated count is a fresh fact and stands.
+        """
+        fresh = updates.get("child_ages")
+        if not fresh or updates.get("num_children") is not None:
+            return
+        if not any(age < 19 for age in fresh):
+            updates["num_children"] = 0
 
 
 class IntakeFacts(BaseModel):

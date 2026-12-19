@@ -300,6 +300,55 @@ def test_updated_with_a_smaller_count_correction_below_carried_ages():
     assert merged.child_ages is None
 
 
+def test_updated_with_drops_impossible_ages_instead_of_raising():
+    # The overlay path needs the same guard `to_profile` has: the
+    # screen router catches any overlay failure and keeps the carried
+    # profile, so one bogus age must not silently discard every other
+    # fact the phase-2 round stated.
+    carried = _profile(monthly_gross_income=2_000)
+    merged = carried.updated_with(
+        IntakeExtraction(
+            monthly_gross_income=1_500,
+            child_ages=[5, 200, -1],
+            adult_ages=[30] * 25,
+        )
+    )
+    assert merged.child_ages == [5]
+    assert merged.adult_ages == [30] * 20  # capped at one household
+    assert merged.monthly_gross_income == 1_500  # the rest of the round stands
+
+
+def test_updated_with_an_all_impossible_age_list_keeps_the_carried_ones():
+    # No usable age was stated this round, so the carried list — stated
+    # in an earlier round that passed validation — survives.
+    carried = _profile(child_ages=[4, 9])
+    merged = carried.updated_with(IntakeExtraction(child_ages=[200]))
+    assert merged.child_ages == [4, 9]
+    assert merged.num_children == 2
+
+
+def test_updated_with_fresh_adult_children_retire_the_carried_minor_count():
+    # "Actually the two kids I told you about are 22 and 25 now": the
+    # fresh list wins and holds no minors, so the carried count must
+    # not stand — the engine reads num_children directly (EITC counts
+    # qualifying children, Medicaid takes the child-dependency path).
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    merged = carried.updated_with(IntakeExtraction(child_ages=[22, 25]))
+    assert merged.child_ages == [22, 25]
+    assert merged.num_children == 0
+
+
+def test_updated_with_a_stated_count_stands_even_with_adult_ages():
+    # The carried-count retirement only fires when the round states no
+    # count of its own: a stated count is a fresh fact and wins.
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    merged = carried.updated_with(
+        IntakeExtraction(num_children=1, child_ages=[22])
+    )
+    assert merged.num_children == 1
+    assert merged.child_ages == [22]
+
+
 def test_to_profile_drops_impossible_ages_instead_of_raising(monkeypatch):
     # The LLM schema carries no range or length limits (the
     # structured-output API forbids them) and the routers call
