@@ -53,6 +53,12 @@ Rules:
   than monthly_gross_income.
 - household_size counts the people who live and eat together,
   including the person writing. "Me and my two kids" = 3.
+- child_ages and adult_ages: list only the ages the person actually
+  stated, as whole years ("my kids are 4 and 9" -> child_ages [4, 9]).
+  Leave them null when no age was given; "a toddler" or "a teenager"
+  is not an age. If only some ages were given ("three kids, one is
+  5"), list just those. When child_ages is known, num_children is at
+  least that many.
 - If the person names a city, you may set the state only when it is
   unambiguous (e.g. "Brooklyn" -> NY). Otherwise leave state null.
 - Never include names, phone numbers, or other identifying details in
@@ -87,10 +93,22 @@ def extract(narrative: str, round_num: int = 1) -> IntakeExtraction:
         topics = ", ".join(ASK_PROMPTS[f] for f in missing)
         question = template.format(topics=topics)
     return IntakeExtraction(
-        **facts.model_dump(),
+        **{**facts.model_dump(), "num_children": _children_count(facts)},
         missing_required=missing,
         clarifying_question=question,
     )
+
+
+def _children_count(facts: IntakeFacts) -> int | None:
+    """num_children, derived from the child ages when they are known.
+
+    The ages decide in Python rather than trusting the model to keep
+    two fields consistent: a stated count stays unless more ages than
+    that were listed, and no ages leaves the count as it was.
+    """
+    if not facts.child_ages:
+        return facts.num_children
+    return max(facts.num_children or 0, len(facts.child_ages))
 
 
 ASK_PROMPTS = {

@@ -1,0 +1,264 @@
+"""Household member ages in the profile and intake (E0-T4, issue #4).
+
+`child_ages` and `adult_ages` are None when nobody stated any ages —
+which is different from an empty list and from a guess. The LLM
+extracts only ages the person actually gave; `num_children` is derived
+from the ages in Python, never left for the model to guess.
+
+The Anthropic client is mocked throughout — these must never hit the
+live API (see tests/conftest.py and the project's no-live-API rule).
+"""
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from app.llm import intake
+from app.schemas import (
+    HouseholdProfile,
+    IntakeExtraction,
+    IntakeFacts,
+)
+
+AGE_FIELDS = ("child_ages", "adult_ages")
+
+
+def _fake_client(facts: IntakeFacts):
+    response = SimpleNamespace(parsed_output=facts)
+    messages = SimpleNamespace(parse=lambda **kwargs: response)
+    return SimpleNamespace(messages=messages)
+
+
+def _profile(**overrides) -> HouseholdProfile:
+    base: dict[str, Any] = dict(
+        state="OH", household_size=4, monthly_gross_income=2_000
+    )
+    base.update(overrides)
+    return HouseholdProfile(**base)
+
+
+def _extract(monkeypatch, facts: IntakeFacts) -> IntakeExtraction:
+    monkeypatch.setattr(intake, "get_client", lambda: _fake_client(facts))
+    return intake.extract("help")
+
+
+# --- schema: both models stay in sync --------------------------------
+
+
+@pytest.mark.parametrize("name", AGE_FIELDS)
+def test_age_fields_exist_on_every_model_with_a_description(name):
+    for model in (IntakeFacts, IntakeExtraction, HouseholdProfile):
+        field = model.model_fields[name]
+        assert field.description, f"{model.__name__}.{name} has no description"
+        assert field.default is None, (
+            f"{model.__name__}.{name} must default to None (not stated), "
+            "never an empty list"
+        )
+
+
+def test_every_intake_field_exists_on_the_profile():
+    """pydantic ignores unknown keys, so a field added to IntakeFacts
+    but not to HouseholdProfile would be extracted, then silently
+    dropped by `to_profile` and `updated_with`. Covers the ages."""
+    missing = set(IntakeFacts.model_fields) - set(HouseholdProfile.model_fields)
+    assert not missing, f"IntakeFacts fields the profile lacks: {missing}"
+    assert set(IntakeFacts.model_fields) <= set(IntakeExtraction.model_fields)
+
+
+def test_intake_schema_stays_inside_the_structured_output_limits():
+    """Anthropic caps a request at 24 optional and 16 union-typed
+    parameters (structured-outputs schema rules). Every IntakeFacts
+    field is optional and nullable, so each counts toward both. The
+    live intake call sends only this schema."""
+    fields = IntakeFacts.model_fields
+    assert len(fields) <= 16, (
+        f"IntakeFacts has {len(fields)} nullable fields; the API allows "
+        "16 union-typed parameters per request. Split the extraction "
+        "into a second call, as the supplemental facts are."
+    )
+
+
+def test_age_lists_in_the_llm_schema_carry_no_unsupported_constraints():
+    """Structured outputs reject array constraints beyond minItems 0/1
+    and numeric min/max; range checks belong on HouseholdProfile."""
+    schema = IntakeFacts.model_json_schema()
+    for name in AGE_FIELDS:
+        text = str(schema["properties"][name])
+        for banned in ("maxItems", "minimum", "maximum", "exclusiveM"):
+            assert banned not in text, f"{name} schema has {banned}"
+
+
+# --- profile validation ---------------------------------------------
+
+
+def test_profile_ages_default_to_not_stated():
+    p = _profile()
+    assert p.child_ages is None
+    assert p.adult_ages is None
+
+
+def test_profile_accepts_stated_ages():
+    p = _profile(child_ages=[4, 9], adult_ages=[34, 61])
+    assert p.child_ages == [4, 9]
+    assert p.adult_ages == [34, 61]
+
+
+@pytest.mark.parametrize("name", AGE_FIELDS)
+@pytest.mark.parametrize("bad", [[-1], [131], [5, 200]])
+def test_profile_rejects_impossible_ages(name, bad):
+    with pytest.raises(ValidationError):
+        _profile(**{name: bad})
+
+
+@pytest.mark.parametrize("name", AGE_FIELDS)
+def test_profile_rejects_more_ages_than_a_household_can_have(name):
+    with pytest.raises(ValidationError):
+        _profile(**{name: [10] * 21})
+
+
+def test_profile_raises_num_children_to_the_ages_it_was_given():
+    assert _profile(num_children=0, child_ages=[4, 9]).num_children == 2
+
+
+def test_profile_keeps_a_larger_num_children_when_ages_are_partial():
+    # "Three kids, one of them is 5": only one age is known.
+    p = _profile(num_children=3, child_ages=[5])
+    assert p.num_children == 3
+    assert p.child_ages == [5]
+
+
+def test_profile_adult_ages_do_not_change_num_children():
+    assert _profile(num_children=1, adult_ages=[30, 31]).num_children == 1
+
+
+# --- intake extraction (mocked LLM) ---------------------------------
+
+
+def test_extract_stated_child_ages_derive_num_children(monkeypatch):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=3,
+        monthly_gross_income=2_000,
+        child_ages=[4, 9],
+        adult_ages=[34],
+    )
+    result = _extract(monkeypatch, facts)
+
+    assert result.child_ages == [4, 9]
+    assert result.adult_ages == [34]
+    assert result.num_children == 2
+
+
+def test_extract_partial_ages_keep_the_stated_child_count(monkeypatch):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=4,
+        monthly_gross_income=2_000,
+        num_children=3,
+        child_ages=[5],
+    )
+    result = _extract(monkeypatch, facts)
+
+    assert result.num_children == 3
+    assert result.child_ages == [5]
+    assert result.adult_ages is None
+
+
+def test_extract_more_ages_than_a_stated_count_wins(monkeypatch):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=4,
+        monthly_gross_income=2_000,
+        num_children=1,
+        child_ages=[4, 9],
+    )
+    assert _extract(monkeypatch, facts).num_children == 2
+
+
+def test_extract_absent_ages_stay_unstated(monkeypatch):
+    facts = IntakeFacts(
+        state="OH", household_size=2, monthly_gross_income=2_000
+    )
+    result = _extract(monkeypatch, facts)
+
+    assert result.child_ages is None
+    assert result.adult_ages is None
+    assert result.num_children is None
+
+
+def test_extract_empty_age_list_derives_nothing(monkeypatch):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=2,
+        monthly_gross_income=2_000,
+        child_ages=[],
+    )
+    assert _extract(monkeypatch, facts).num_children is None
+
+
+def test_to_profile_carries_the_ages_to_the_engine(monkeypatch):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=3,
+        monthly_gross_income=2_000,
+        child_ages=[4, 9],
+        adult_ages=[34],
+    )
+    profile = _extract(monkeypatch, facts).to_profile()
+
+    assert profile.child_ages == [4, 9]
+    assert profile.adult_ages == [34]
+    assert profile.num_children == 2
+
+
+def test_to_profile_without_ages_leaves_them_unstated(monkeypatch):
+    facts = IntakeFacts(
+        state="OH", household_size=2, monthly_gross_income=2_000
+    )
+    profile = _extract(monkeypatch, facts).to_profile()
+
+    assert profile.child_ages is None
+    assert profile.adult_ages is None
+    assert profile.num_children == 0
+
+
+def test_intake_prompt_says_to_extract_only_stated_ages():
+    text = intake.SYSTEM
+    assert "child_ages" in text and "adult_ages" in text
+    lowered = text.lower()
+    assert "only" in lowered and "stated" in lowered
+    assert "num_children" in text
+
+
+# --- phase-2 overlay ------------------------------------------------
+
+
+def test_updated_with_adds_ages_a_later_round_states():
+    carried = _profile(num_children=0)
+    merged = carried.updated_with(
+        IntakeExtraction(child_ages=[4, 9], adult_ages=[34])
+    )
+    assert merged.child_ages == [4, 9]
+    assert merged.adult_ages == [34]
+    assert merged.num_children == 2
+
+
+def test_updated_with_a_round_that_states_no_ages_keeps_the_carried_ones():
+    carried = _profile(child_ages=[4, 9], adult_ages=[34])
+    merged = carried.updated_with(IntakeExtraction(monthly_gross_income=900))
+    assert merged.child_ages == [4, 9]
+    assert merged.adult_ages == [34]
+
+
+def test_updated_with_corrected_ages_replace_the_carried_list():
+    carried = _profile(child_ages=[4, 9])
+    merged = carried.updated_with(IntakeExtraction(child_ages=[5, 9]))
+    assert merged.child_ages == [5, 9]
+
+
+def test_ages_round_trip_through_the_carried_profile_json():
+    p = _profile(child_ages=[4, 9], adult_ages=[34])
+    again = HouseholdProfile.model_validate_json(p.model_dump_json())
+    assert again == p

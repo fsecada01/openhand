@@ -6,10 +6,18 @@ model can report what it could NOT find instead of guessing.
 """
 
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 REQUIRED_FIELDS = ("state", "household_size", "monthly_gross_income")
+
+# One member's age in years. The range is checked on the profile only:
+# the structured-output schema the LLM sees may not carry numeric
+# limits (see IntakeFacts).
+Age = Annotated[int, Field(ge=0, le=130)]
+# A household holds at most 20 people (see `household_size`).
+MAX_HOUSEHOLD = 20
 
 
 class FilingStatus(StrEnum):
@@ -52,6 +60,23 @@ class HouseholdProfile(BaseModel):
     # receipts together, so it is never more than the total.
     monthly_earned_income: float | None = Field(default=None, ge=0)
     num_children: int = Field(default=0, ge=0)
+    # None means no ages were stated, which is different from an empty
+    # list and from a guess. They may be partial: "three kids, one is
+    # 5" gives num_children 3 and child_ages [5]. Never fewer children
+    # than ages (see `_children_cover_stated_ages`).
+    child_ages: list[Age] | None = Field(
+        default=None,
+        max_length=MAX_HOUSEHOLD,
+        description="Ages in years of the household's children, only "
+        "the ones whose age was stated. None if no age was stated.",
+    )
+    adult_ages: list[Age] | None = Field(
+        default=None,
+        max_length=MAX_HOUSEHOLD,
+        description="Ages in years of the household's adults, including "
+        "the person asking, only the ones whose age was stated. None if "
+        "no age was stated.",
+    )
     filing_status: FilingStatus = FilingStatus.single
     # None means "never asked / not stated", which is different from an
     # explicit False: SNAP must not give a firm "no" off an unasked
@@ -93,6 +118,16 @@ class HouseholdProfile(BaseModel):
     monthly_business_expenses: float | None = Field(default=None, ge=0)
     monthly_w2_wages_from_business: float | None = Field(default=None, ge=0)
     monthly_k1_distributions: float | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _children_cover_stated_ages(self) -> "HouseholdProfile":
+        """num_children is never lower than the child ages stated, so a
+        round that brings ages ("they're 4 and 9") can't leave a
+        carried count of 0 behind. A higher count stays: ages can be
+        partial."""
+        if self.child_ages and len(self.child_ages) > self.num_children:
+            self.num_children = len(self.child_ages)
+        return self
 
     @property
     def snap_elderly_or_disabled(self) -> bool | None:
@@ -398,6 +433,23 @@ class IntakeFacts(BaseModel):
     num_children: int | None = Field(
         default=None, description="Children under 19 in the household."
     )
+    # Two more nullable fields than this took before: 15 of the 16
+    # union-typed parameters the structured-output API allows per
+    # request. One more and the intake call needs splitting, as the
+    # supplemental facts are (tests/test_household_ages.py guards it).
+    child_ages: list[int] | None = Field(
+        default=None,
+        description="Ages in years of the household's children, only "
+        "the ones whose age was explicitly stated, e.g. [4, 9]. Leave "
+        "null if no child's age was stated; never estimate from words "
+        "like 'toddler' or 'teen'.",
+    )
+    adult_ages: list[int] | None = Field(
+        default=None,
+        description="Ages in years of the household's adults, "
+        "including the person writing, only the ones whose age was "
+        "explicitly stated. Leave null if none was stated.",
+    )
     filing_status: FilingStatus | None = None
     has_elderly_or_disabled: bool | None = Field(
         default=None,
@@ -561,6 +613,8 @@ class IntakeExtraction(IntakeFacts):
             ),
             monthly_earned_income=self.monthly_earned_income,
             num_children=self.num_children or 0,
+            child_ages=self.child_ages or None,
+            adult_ages=self.adult_ages or None,
             filing_status=self.filing_status or FilingStatus.single,
             has_elderly_or_disabled=self.has_elderly_or_disabled,
             is_pregnant=bool(self.is_pregnant),
