@@ -63,12 +63,13 @@ class HouseholdProfile(BaseModel):
     # None means no ages were stated, which is different from an empty
     # list and from a guess. They may be partial: "three kids, one is
     # 5" gives num_children 3 and child_ages [5]. Never fewer children
-    # than ages (see `_children_cover_stated_ages`).
+    # than the under-19 ages stated (see `_children_cover_stated_ages`).
     child_ages: list[Age] | None = Field(
         default=None,
         max_length=MAX_HOUSEHOLD,
-        description="Ages in years of the household's children, only "
-        "the ones whose age was stated. None if no age was stated.",
+        description="Ages in years of the household's children under "
+        "19, only the ones whose age was stated. None if no age was "
+        "stated.",
     )
     adult_ages: list[Age] | None = Field(
         default=None,
@@ -121,12 +122,18 @@ class HouseholdProfile(BaseModel):
 
     @model_validator(mode="after")
     def _children_cover_stated_ages(self) -> "HouseholdProfile":
-        """num_children is never lower than the child ages stated, so a
-        round that brings ages ("they're 4 and 9") can't leave a
+        """num_children is never lower than the under-19 ages stated,
+        so a round that brings ages ("they're 4 and 9") can't leave a
         carried count of 0 behind. A higher count stays: ages can be
-        partial."""
-        if self.child_ages and len(self.child_ages) > self.num_children:
-            self.num_children = len(self.child_ages)
+        partial. Ages 19+ never raise it — num_children counts children
+        under 19, so a disabled adult child or a 20-year-old in
+        `child_ages` must not inflate the count the engine uses. A
+        downward correction of the count is not reversed by stale
+        carried ages: `updated_with` drops a carried list that
+        contradicts an explicit correction before it gets here."""
+        under_19 = sum(1 for age in self.child_ages or [] if age < 19)
+        if under_19 > self.num_children:
+            self.num_children = under_19
         return self
 
     @property
@@ -343,6 +350,7 @@ class HouseholdProfile(BaseModel):
         if "state" in updates:
             updates["state"] = updates["state"].upper()
         self._keep_totals_holding_receipts(updates)
+        self._drop_carried_ages_contradicting_count(updates)
         return HouseholdProfile(**{**self.model_dump(), **updates})
 
     def _keep_totals_holding_receipts(self, updates: dict) -> None:
@@ -393,6 +401,27 @@ class HouseholdProfile(BaseModel):
             if stated is None or stated <= receipts:
                 updates[field] = max(carried + change, 0)
 
+    def _drop_carried_ages_contradicting_count(self, updates: dict) -> None:
+        """Let an explicit `num_children` correction stand, editing
+        `updates` in place.
+
+        `exclude_none=True` means a round can never clear or shorten
+        the carried `child_ages` list, so a downward correction
+        ("actually we have no kids, I was describing my sister's")
+        would otherwise be reversed by `_children_cover_stated_ages`
+        at construction: the stale carried list would pin the count
+        back up. Ages stated THIS round are fresh, not stale, and still
+        win (the validator raises the count to them); only the carried
+        list yields, and only when its under-19 ages are more than the
+        corrected count.
+        """
+        stated = updates.get("num_children")
+        if stated is None or "child_ages" in updates:
+            return
+        carried_under_19 = [a for a in self.child_ages or [] if a < 19]
+        if len(carried_under_19) > stated:
+            updates["child_ages"] = None
+
 
 class IntakeFacts(BaseModel):
     """Structured-output schema for the intake LLM call itself.
@@ -439,10 +468,11 @@ class IntakeFacts(BaseModel):
     # supplemental facts are (tests/test_household_ages.py guards it).
     child_ages: list[int] | None = Field(
         default=None,
-        description="Ages in years of the household's children, only "
-        "the ones whose age was explicitly stated, e.g. [4, 9]. Leave "
-        "null if no child's age was stated; never estimate from words "
-        "like 'toddler' or 'teen'.",
+        description="Ages in years of the household's children under "
+        "19, only the ones whose age was explicitly stated, e.g. [4, "
+        "9]. Leave null if no child's age was stated; never estimate "
+        "from words like 'toddler' or 'teen'; a child 19 or older "
+        "belongs in adult_ages.",
     )
     adult_ages: list[int] | None = Field(
         default=None,
@@ -577,6 +607,22 @@ class SupplementalFacts(
     """
 
 
+def _usable_ages(ages: list[int] | None) -> list[int] | None:
+    """The ages that fit the profile, dropping what it would reject.
+
+    `IntakeFacts` deliberately carries no range or length constraints
+    (the structured-output schema the LLM sees may not), and the
+    routers call `to_profile` unguarded, so one impossible age from the
+    model must not turn a whole screening into a `ValidationError`.
+    Out-of-range entries (same bounds as `Age`) are dropped and an
+    over-long list is capped at one household's worth; nothing left
+    means no usable age was stated, i.e. None.
+    """
+    if not ages:
+        return None
+    return [a for a in ages if 0 <= a <= 130][:MAX_HOUSEHOLD] or None
+
+
 class IntakeExtraction(IntakeFacts):
     """`IntakeFacts` plus the missing-fact bookkeeping the app needs.
 
@@ -613,8 +659,8 @@ class IntakeExtraction(IntakeFacts):
             ),
             monthly_earned_income=self.monthly_earned_income,
             num_children=self.num_children or 0,
-            child_ages=self.child_ages or None,
-            adult_ages=self.adult_ages or None,
+            child_ages=_usable_ages(self.child_ages),
+            adult_ages=_usable_ages(self.adult_ages),
             filing_status=self.filing_status or FilingStatus.single,
             has_elderly_or_disabled=self.has_elderly_or_disabled,
             is_pregnant=bool(self.is_pregnant),

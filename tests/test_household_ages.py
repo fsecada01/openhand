@@ -133,10 +133,17 @@ def test_profile_adult_ages_do_not_change_num_children():
     assert _profile(num_children=1, adult_ages=[30, 31]).num_children == 1
 
 
+def test_an_adult_child_age_does_not_raise_num_children():
+    # num_children counts children under 19; a 20-year-old stated in
+    # child_ages (a disabled adult child, a college student) must not
+    # inflate the count the engine uses.
+    assert _profile(num_children=0, child_ages=[20]).num_children == 0
+
+
 # --- intake extraction (mocked LLM) ---------------------------------
 
 
-def test_extract_stated_child_ages_derive_num_children(monkeypatch):
+def test_extract_stated_child_ages_reach_the_profile_derived(monkeypatch):
     facts = IntakeFacts(
         state="OH",
         household_size=3,
@@ -148,7 +155,13 @@ def test_extract_stated_child_ages_derive_num_children(monkeypatch):
 
     assert result.child_ages == [4, 9]
     assert result.adult_ages == [34]
-    assert result.num_children == 2
+    # The extraction passes the model's count through (None when the
+    # model stated none); deriving it here would synthesize a number
+    # from this round's text alone, and a phase-2 overlay would write
+    # it over a larger carried count. The derivation happens on the
+    # profile instead.
+    assert result.num_children is None
+    assert result.to_profile().num_children == 2
 
 
 def test_extract_partial_ages_keep_the_stated_child_count(monkeypatch):
@@ -166,7 +179,7 @@ def test_extract_partial_ages_keep_the_stated_child_count(monkeypatch):
     assert result.adult_ages is None
 
 
-def test_extract_more_ages_than_a_stated_count_wins(monkeypatch):
+def test_more_ages_than_a_stated_count_win_on_the_profile(monkeypatch):
     facts = IntakeFacts(
         state="OH",
         household_size=4,
@@ -174,7 +187,7 @@ def test_extract_more_ages_than_a_stated_count_wins(monkeypatch):
         num_children=1,
         child_ages=[4, 9],
     )
-    assert _extract(monkeypatch, facts).num_children == 2
+    assert _extract(monkeypatch, facts).to_profile().num_children == 2
 
 
 def test_extract_absent_ages_stay_unstated(monkeypatch):
@@ -256,6 +269,52 @@ def test_updated_with_corrected_ages_replace_the_carried_list():
     carried = _profile(child_ages=[4, 9])
     merged = carried.updated_with(IntakeExtraction(child_ages=[5, 9]))
     assert merged.child_ages == [5, 9]
+
+
+def test_updated_with_partial_ages_do_not_shrink_a_carried_count():
+    # "Three kids, one is 5" said in a later round: the model sees only
+    # this round's text, so it states one age and no count. A derived
+    # count written over the overlay would shrink the household; the
+    # carried count must survive.
+    carried = _profile(num_children=3)
+    merged = carried.updated_with(IntakeExtraction(child_ages=[5]))
+    assert merged.num_children == 3
+    assert merged.child_ages == [5]
+
+
+def test_updated_with_an_explicit_count_correction_stands():
+    # "Actually we have no kids, I was describing my sister's": the
+    # round states the count and no ages, and a round can never clear
+    # the carried age list (exclude_none), so the stale carried ages
+    # are dropped instead of reversing the correction.
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    merged = carried.updated_with(IntakeExtraction(num_children=0))
+    assert merged.num_children == 0
+    assert merged.child_ages is None
+
+
+def test_updated_with_a_smaller_count_correction_below_carried_ages():
+    carried = _profile(num_children=3, child_ages=[4, 9])
+    merged = carried.updated_with(IntakeExtraction(num_children=1))
+    assert merged.num_children == 1
+    assert merged.child_ages is None
+
+
+def test_to_profile_drops_impossible_ages_instead_of_raising(monkeypatch):
+    # The LLM schema carries no range or length limits (the
+    # structured-output API forbids them) and the routers call
+    # to_profile unguarded, so one bogus age must not turn a whole
+    # screening into an unhandled ValidationError.
+    facts = IntakeFacts(
+        state="OH",
+        household_size=2,
+        monthly_gross_income=1_500,
+        child_ages=[5, 200, -1],
+        adult_ages=[30] * 25,
+    )
+    profile = _extract(monkeypatch, facts).to_profile()
+    assert profile.child_ages == [5]
+    assert profile.adult_ages == [30] * 20  # capped at one household
 
 
 def test_ages_round_trip_through_the_carried_profile_json():
