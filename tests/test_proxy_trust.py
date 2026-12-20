@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from app import config
 from app.llm.client import LLMNotConfiguredError
-from app.logging_config import configure_logging
+from app.logging_config import QUIET_LOGGERS, configure_logging
 from app.main import app
 from app.routers import api_v1
 
@@ -217,6 +217,13 @@ def test_uvicorn_access_output_contains_no_client_address():
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
     saved_streams = []
+    # configure_logging() quiets these loggers; put each back after, and
+    # start uvicorn.access from NOTSET so the test fails when the line
+    # in configure_logging that silences it goes away (it is usually
+    # already at WARNING by the time this runs).
+    touched = [logging.getLogger(n) for n in (*QUIET_LOGGERS, "uvicorn.access")]
+    saved_levels = [(lg, lg.level) for lg in touched]
+    logging.getLogger("uvicorn.access").setLevel(logging.NOTSET)
     try:
         configure_logging()
         # The record below is INFO: make sure the app-wide level is
@@ -242,6 +249,8 @@ def test_uvicorn_access_output_contains_no_client_address():
     finally:
         for handler, original in saved_streams:
             handler.stream = original
+        for lg, level in saved_levels:
+            lg.setLevel(level)
         root.handlers = saved_handlers
         root.setLevel(saved_level)
     assert "203.0.113.9" not in output, (
@@ -289,6 +298,17 @@ def test_readme_documents_forwarded_allow_ips():
         "   ",
         "127.0.0.1,",
         "127.0.0.1, not-an-address",
+        # uvicorn parses entries strictly: a network with host bits set
+        # fails to parse there and trusts nobody.
+        "10.0.0.5/24",
+        "127.0.0.1, 172.16.0.1/12",
+        # Each of these is, or together makes, a trust-everyone list.
+        "0.0.0.0/1",
+        "0.0.0.0/1, 128.0.0.0/1",
+        "::/1",
+        "::/32",
+        "::ffff:0.0.0.0/96",
+        "::ffff:0.0.0.0/100",
     ],
 )
 def test_forwarded_allow_ips_rejects_trust_everyone_and_unusable_values(value):
@@ -307,8 +327,11 @@ def test_forwarded_allow_ips_rejects_trust_everyone_and_unusable_values(value):
         "127.0.0.1",
         "10.0.0.1, 10.0.0.2",
         "172.16.0.0/12",
+        "10.0.0.0/8",
+        "10.0.0.5/32",
         "::1",
-        "fd00::/8",
+        "fd12:3456:789a::/48",
+        "::ffff:10.0.0.0/104",
     ],
 )
 def test_forwarded_allow_ips_accepts_explicit_proxy_addresses(value):

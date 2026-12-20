@@ -154,8 +154,10 @@ bucket under the proxy's address. The default (`127.0.0.1`) is uvicorn's
 own default. Never set `FORWARDED_ALLOW_IPS` to `*` — that would let
 any visitor spoof `X-Forwarded-For` and reset their own rate-limit
 bucket, so the app refuses to start with it, with an all-address
-network such as `0.0.0.0/0`, and with anything that is not an IP
-address or network (a hostname, an empty value), which uvicorn would
+network such as `0.0.0.0/0`, with any network wider than a proxy
+could be (wider than a `/8` for IPv4, a `/32` for IPv6), and with
+anything that is not an IP address or network (a hostname, an empty
+value, `10.0.0.5/24` with host bits set), which uvicorn would
 silently treat as trusting nobody. Trusting a single proxy
 address is only as strong as that proxy's own hygiene:
 the app trusts whatever `X-Forwarded-For` the proxy forwards verbatim,

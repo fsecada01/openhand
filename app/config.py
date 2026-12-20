@@ -85,17 +85,38 @@ RATE_LIMIT_SCREEN: str = config("RATE_LIMIT_SCREEN", default="10/minute")
 FORWARDED_ALLOW_IPS: str = config("FORWARDED_ALLOW_IPS", default="127.0.0.1")
 
 
+# A reverse proxy is one host or a small network. Anything wider is, for
+# this purpose, "trust everyone": two /1s, or an IPv4-mapped /96, cover
+# every IPv4 visitor without being the "*" or "/0" the guard looks for.
+_MIN_PREFIX_V4 = 8
+_MIN_PREFIX_V6 = 32
+_IPV4_MAPPED = ipaddress.ip_network("::ffff:0:0/96")
+
+
+def _too_broad(network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+    """Whether a trusted network is wide enough to cover most visitors."""
+    if network.version == 4:
+        return network.prefixlen < _MIN_PREFIX_V4
+    if network.supernet_of(_IPV4_MAPPED):
+        return True  # holds every IPv4 address in its mapped form
+    if network.subnet_of(_IPV4_MAPPED):
+        return network.prefixlen - _IPV4_MAPPED.prefixlen < _MIN_PREFIX_V4
+    return network.prefixlen < _MIN_PREFIX_V6
+
+
 def _check_forwarded_allow_ips(value: str) -> str:
     """Fail at startup on a trust list that is wrong in either direction.
 
-    Trusts everyone: "*" or an all-address network ("0.0.0.0/0",
-    "::/0"). uvicorn honours these, so any visitor could spoof
-    X-Forwarded-For and reset their own rate-limit bucket.
+    Trusts everyone: "*", an all-address network ("0.0.0.0/0", "::/0")
+    or any network wider than a proxy could be (see `_too_broad`).
+    uvicorn honours these, so any visitor could spoof X-Forwarded-For
+    and reset their own rate-limit bucket.
 
     Trusts nobody: an empty entry, a hostname or anything else that is
-    not an IP address or network. uvicorn accepts these silently and
-    never matches them, so every visitor would fall back into the
-    proxy's single shared bucket with no log line to say why.
+    not an IP address or network, and a network with host bits set
+    ("10.0.0.5/24"). uvicorn parses each entry strictly, accepts these
+    silently and never matches them, so every visitor would fall back
+    into the proxy's single shared bucket with no log line to say why.
     """
     for raw in value.split(","):
         entry = raw.strip()
@@ -106,12 +127,16 @@ def _check_forwarded_allow_ips(value: str) -> str:
             problem = "no empty entries"
         else:
             try:
-                network = ipaddress.ip_network(entry, strict=False)
+                # strict, like uvicorn: what it cannot parse, it ignores
+                network = ipaddress.ip_network(entry)
             except ValueError:
-                problem = f"{entry!r} is not an IP address or network"
+                problem = (
+                    f"{entry!r} is not an IP address or network "
+                    "(a network's host bits must be zero)"
+                )
             else:
-                if network.prefixlen == 0:
-                    problem = f"{entry!r} trusts every address"
+                if _too_broad(network):
+                    problem = f"{entry!r} trusts too many addresses"
         if problem:
             raise ValueError(
                 "FORWARDED_ALLOW_IPS must list the reverse proxy's "
