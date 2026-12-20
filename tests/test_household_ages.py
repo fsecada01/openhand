@@ -282,15 +282,35 @@ def test_updated_with_partial_ages_do_not_shrink_a_carried_count():
     assert merged.child_ages == [5]
 
 
-def test_updated_with_an_explicit_count_correction_stands():
-    # "Actually we have no kids, I was describing my sister's": the
-    # round states the count and no ages, and a round can never clear
-    # the carried age list (exclude_none), so the stale carried ages
-    # are dropped instead of reversing the correction.
-    carried = _profile(num_children=2, child_ages=[4, 9])
+def test_updated_with_a_bare_zero_count_does_not_erase_carried_children():
+    # A 0 the model returned for a round about something else (rent,
+    # income) is indistinguishable from a stated "no children": the
+    # schema only types it as a nullable int. It must not wipe the
+    # carried count and ages, which would switch off the EITC child
+    # tier and Medicaid child coverage with no error. A stale ages list
+    # holds the count up, as it did before the overlay existed.
+    carried = _profile(num_children=3, child_ages=[4, 9, 12])
     merged = carried.updated_with(IntakeExtraction(num_children=0))
-    assert merged.num_children == 0
-    assert merged.child_ages is None
+    assert merged.num_children == 3
+    assert merged.child_ages == [4, 9, 12]
+
+
+def test_updated_with_a_zero_count_on_an_unrelated_round_changes_nothing():
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    merged = carried.updated_with(
+        IntakeExtraction(num_children=0, monthly_gross_income=2_600)
+    )
+    assert merged.monthly_gross_income == 2_600
+    assert merged.num_children == 2
+    assert merged.child_ages == [4, 9]
+
+
+def test_the_count_field_tells_the_model_to_leave_it_null_unless_stated():
+    # The code can't tell a stated 0 from a defaulted one, so the field
+    # the model fills in has to say it: the prompt alone is not enough.
+    description = IntakeFacts.model_fields["num_children"].description
+    assert description and "stated" in description.lower()
+    assert "null" in description.lower()
 
 
 def test_updated_with_a_smaller_count_correction_below_carried_ages():
@@ -327,26 +347,41 @@ def test_updated_with_an_all_impossible_age_list_keeps_the_carried_ones():
     assert merged.num_children == 2
 
 
-def test_updated_with_fresh_adult_children_retire_the_carried_minor_count():
-    # "Actually the two kids I told you about are 22 and 25 now": the
-    # fresh list wins and holds no minors, so the carried count must
-    # not stand — the engine reads num_children directly (EITC counts
-    # qualifying children, Medicaid takes the child-dependency path).
+@pytest.mark.parametrize("fresh", [[22], [22, 25], [19], [20]])
+def test_updated_with_an_adult_only_age_list_leaves_the_children_alone(fresh):
+    # "My oldest is 22" says nothing about the younger children: child
+    # ages can be partial, so a list with no minor in it is not a census
+    # of the household. Count and carried ages stand; the adults' ages
+    # are not children's.
+    carried = _profile(num_children=3, child_ages=[4, 9, 12])
+    merged = carried.updated_with(IntakeExtraction(child_ages=fresh))
+    assert merged.num_children == 3
+    assert merged.child_ages == [4, 9, 12]
+
+
+def test_updated_with_an_adult_only_list_keeps_a_partial_carried_count():
+    carried = _profile(num_children=3, child_ages=[5])
+    merged = carried.updated_with(IntakeExtraction(child_ages=[22]))
+    assert merged.num_children == 3
+    assert merged.child_ages == [5]
+
+
+def test_updated_with_keeps_only_the_minors_of_a_mixed_age_list():
     carried = _profile(num_children=2, child_ages=[4, 9])
-    merged = carried.updated_with(IntakeExtraction(child_ages=[22, 25]))
-    assert merged.child_ages == [22, 25]
-    assert merged.num_children == 0
+    merged = carried.updated_with(IntakeExtraction(child_ages=[6, 22]))
+    assert merged.child_ages == [6]
+    assert merged.num_children == 2
 
 
-def test_updated_with_a_stated_count_stands_even_with_adult_ages():
-    # The carried-count retirement only fires when the round states no
-    # count of its own: a stated count is a fresh fact and wins.
+def test_updated_with_a_stated_count_stands_with_an_adult_only_age_list():
+    # The 22 is not a child's age and is dropped; the stated count is a
+    # fresh fact and wins over the carried minors' ages.
     carried = _profile(num_children=2, child_ages=[4, 9])
     merged = carried.updated_with(
         IntakeExtraction(num_children=1, child_ages=[22])
     )
     assert merged.num_children == 1
-    assert merged.child_ages == [22]
+    assert merged.child_ages is None
 
 
 def test_to_profile_drops_impossible_ages_instead_of_raising(monkeypatch):
@@ -364,6 +399,33 @@ def test_to_profile_drops_impossible_ages_instead_of_raising(monkeypatch):
     profile = _extract(monkeypatch, facts).to_profile()
     assert profile.child_ages == [5]
     assert profile.adult_ages == [30] * 20  # capped at one household
+
+
+@pytest.mark.parametrize(
+    ("ages", "kept"), [([22, 25], None), ([4, 22], [4]), ([19], None)]
+)
+def test_to_profile_keeps_only_minors_in_child_ages(monkeypatch, ages, kept):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=3,
+        monthly_gross_income=2_000,
+        child_ages=ages,
+    )
+    profile = _extract(monkeypatch, facts).to_profile()
+    assert profile.child_ages == kept
+
+
+def test_to_profile_a_stated_count_stands_with_an_adult_only_age_list(
+    monkeypatch,
+):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=4,
+        monthly_gross_income=2_000,
+        num_children=2,
+        child_ages=[22],
+    )
+    assert _extract(monkeypatch, facts).to_profile().num_children == 2
 
 
 def test_ages_round_trip_through_the_carried_profile_json():

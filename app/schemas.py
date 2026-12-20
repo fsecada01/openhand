@@ -18,6 +18,8 @@ REQUIRED_FIELDS = ("state", "household_size", "monthly_gross_income")
 Age = Annotated[int, Field(ge=0, le=130)]
 # A household holds at most 20 people (see `household_size`).
 MAX_HOUSEHOLD = 20
+# `num_children` counts children under this age.
+CHILD_AGE_LIMIT = 19
 
 
 class FilingStatus(StrEnum):
@@ -352,7 +354,6 @@ class HouseholdProfile(BaseModel):
         self._sanitize_age_lists(updates)
         self._keep_totals_holding_receipts(updates)
         self._drop_carried_ages_contradicting_count(updates)
-        self._lower_count_for_fresh_adult_ages(updates)
         return HouseholdProfile(**{**self.model_dump(), **updates})
 
     def _keep_totals_holding_receipts(self, updates: dict) -> None:
@@ -404,21 +405,28 @@ class HouseholdProfile(BaseModel):
                 updates[field] = max(carried + change, 0)
 
     def _drop_carried_ages_contradicting_count(self, updates: dict) -> None:
-        """Let an explicit `num_children` correction stand, editing
-        `updates` in place.
+        """Let a lower stated `num_children` stand, editing `updates`
+        in place.
 
         `exclude_none=True` means a round can never clear or shorten
-        the carried `child_ages` list, so a downward correction
-        ("actually we have no kids, I was describing my sister's")
-        would otherwise be reversed by `_children_cover_stated_ages`
-        at construction: the stale carried list would pin the count
-        back up. Ages stated THIS round are fresh, not stale, and still
-        win (the validator raises the count to them); only the carried
-        list yields, and only when its under-19 ages are more than the
-        corrected count.
+        the carried `child_ages` list, so a downward correction ("one
+        of them is staying with his dad, so one kid") would otherwise
+        be reversed by `_children_cover_stated_ages` at construction:
+        the stale carried list would pin the count back up. Ages stated
+        THIS round are fresh, not stale, and still win (the validator
+        raises the count to them); only the carried list yields, and
+        only when its under-19 ages are more than the corrected count.
+
+        A count of 0 is deliberately NOT read as a correction. The
+        schema is a nullable int, so a 0 the model returns for a round
+        about rent or income looks exactly like a stated "no children",
+        and erasing the carried children on it would switch off the
+        EITC child tier and Medicaid child coverage with no error. The
+        carried ages hold the count up instead, as they would without
+        a round at all.
         """
         stated = updates.get("num_children")
-        if stated is None or "child_ages" in updates:
+        if not stated or "child_ages" in updates:
             return
         carried_under_19 = [a for a in self.child_ages or [] if a < 19]
         if len(carried_under_19) > stated:
@@ -434,37 +442,20 @@ class HouseholdProfile(BaseModel):
         `ValidationError` inside the `HouseholdProfile` construction
         below — the screen router catches any overlay failure and keeps
         the carried profile, which would silently discard every other
-        fact the round stated. A list left with nothing usable means no
-        age was stated this round, so the key is dropped and the
-        carried list survives.
+        fact the round stated. Ages of 19 and over are not children's
+        (see `_minors_only`) and are dropped from `child_ages`. A list
+        left with nothing usable means no age was stated this round, so
+        the key is dropped and the carried list, and the count, survive.
         """
         for field in ("child_ages", "adult_ages"):
             if field in updates:
                 usable = _usable_ages(updates[field])
+                if field == "child_ages":
+                    usable = _minors_only(usable)
                 if usable is None:
                     del updates[field]
                 else:
                     updates[field] = usable
-
-    def _lower_count_for_fresh_adult_ages(self, updates: dict) -> None:
-        """Let fresh ages that show no minors retire the carried count,
-        editing `updates` in place.
-
-        The mirror of `_drop_carried_ages_contradicting_count`: a round
-        that restates the children's ages ("actually the two kids you
-        told me about are 22 and 25 now") replaces the carried list,
-        and `_children_cover_stated_ages` only ever RAISES `num_children`
-        (ages can be partial), so without this the carried count of
-        minors would stand against a fresh list with no minors — a
-        self-contradictory profile the engine screens wrong, since it
-        reads `num_children` directly. Only when the round states no
-        count itself: a stated count is a fresh fact and stands.
-        """
-        fresh = updates.get("child_ages")
-        if not fresh or updates.get("num_children") is not None:
-            return
-        if not any(age < 19 for age in fresh):
-            updates["num_children"] = 0
 
 
 class IntakeFacts(BaseModel):
@@ -504,7 +495,10 @@ class IntakeFacts(BaseModel):
         "and business receipts together), if distinguishable.",
     )
     num_children: int | None = Field(
-        default=None, description="Children under 19 in the household."
+        default=None,
+        description="Children under 19 in the household. Leave null "
+        "unless the person stated how many; null, not 0, when children "
+        "were not mentioned. 0 only if they said they have none.",
     )
     # Two more nullable fields than this took before: 15 of the 16
     # union-typed parameters the structured-output API allows per
@@ -667,6 +661,21 @@ def _usable_ages(ages: list[int] | None) -> list[int] | None:
     return [a for a in ages if 0 <= a <= 130][:MAX_HOUSEHOLD] or None
 
 
+def _minors_only(ages: list[int] | None) -> list[int] | None:
+    """The children's ages: only those under 19, None if none are.
+
+    `child_ages` holds the children `num_children` counts, and the model
+    is told so, but it may still file a 22-year-old there ("my oldest
+    is 22"). That is not a statement about the minors: it must neither
+    pass for a full list of the children nor reach the engine's count.
+    The age is dropped rather than moved to `adult_ages`, where a list
+    replaced wholesale each round would lose the carried adults, or
+    gain a duplicate of one already there.
+    """
+    kept = [a for a in ages or [] if a < CHILD_AGE_LIMIT]
+    return kept or None
+
+
 class IntakeExtraction(IntakeFacts):
     """`IntakeFacts` plus the missing-fact bookkeeping the app needs.
 
@@ -703,7 +712,7 @@ class IntakeExtraction(IntakeFacts):
             ),
             monthly_earned_income=self.monthly_earned_income,
             num_children=self.num_children or 0,
-            child_ages=_usable_ages(self.child_ages),
+            child_ages=_minors_only(_usable_ages(self.child_ages)),
             adult_ages=_usable_ages(self.adult_ages),
             filing_status=self.filing_status or FilingStatus.single,
             has_elderly_or_disabled=self.has_elderly_or_disabled,
