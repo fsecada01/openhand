@@ -305,6 +305,40 @@ def test_updated_with_a_zero_count_on_an_unrelated_round_changes_nothing():
     assert merged.child_ages == [4, 9]
 
 
+@pytest.mark.parametrize(
+    ("carried", "expected"),
+    [
+        # Ages cover the count, only part of it, or are absent: a bare 0
+        # is no information in every one of them, not just the first.
+        (dict(num_children=3, child_ages=[4, 9, 12]), 3),
+        (dict(num_children=5, child_ages=[4]), 5),
+        (dict(num_children=3), 3),
+    ],
+)
+def test_updated_with_a_bare_zero_keeps_the_carried_count(carried, expected):
+    # "Three kids" with no ages is the commonest carried shape (ages are
+    # optional), and the validator only raises a count to the ages given,
+    # so a 0 left in the overlay would still lower it: 5/[4] became 1,
+    # 3/no ages became 0.
+    merged = _profile(**carried).updated_with(IntakeExtraction(num_children=0))
+    assert merged.num_children == expected
+
+
+def test_updated_with_a_zero_count_still_applies_with_no_carried_children():
+    merged = _profile(num_children=0).updated_with(
+        IntakeExtraction(num_children=0)
+    )
+    assert merged.num_children == 0
+
+
+def test_updated_with_a_bare_zero_next_to_partial_fresh_ages_keeps_the_count():
+    merged = _profile(num_children=3).updated_with(
+        IntakeExtraction(num_children=0, child_ages=[5])
+    )
+    assert merged.child_ages == [5]
+    assert merged.num_children == 3
+
+
 def test_the_count_field_tells_the_model_to_leave_it_null_unless_stated():
     # The code can't tell a stated 0 from a defaulted one, so the field
     # the model fills in has to say it: the prompt alone is not enough.
@@ -426,6 +460,41 @@ def test_to_profile_a_stated_count_stands_with_an_adult_only_age_list(
         child_ages=[22],
     )
     assert _extract(monkeypatch, facts).to_profile().num_children == 2
+
+
+def test_updated_with_minors_listed_after_a_full_cap_of_adults_are_kept():
+    # The 20-entry cap must come after the minors filter: filtering
+    # second dropped the two children listed after twenty adult ages.
+    carried = _profile(num_children=3, child_ages=[4, 9, 12])
+    merged = carried.updated_with(
+        IntakeExtraction(child_ages=[30] * 20 + [5, 7])
+    )
+    assert merged.child_ages == [5, 7]
+    assert merged.num_children == 3
+
+
+def test_to_profile_minors_listed_after_a_full_cap_of_adults_are_kept(
+    monkeypatch,
+):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=4,
+        monthly_gross_income=2_000,
+        child_ages=[30] * 20 + [5, 7],
+    )
+    profile = _extract(monkeypatch, facts).to_profile()
+    assert profile.child_ages == [5, 7]
+    assert profile.num_children == 2
+
+
+def test_to_profile_caps_a_list_of_minors_at_one_household(monkeypatch):
+    facts = IntakeFacts(
+        state="OH",
+        household_size=4,
+        monthly_gross_income=2_000,
+        child_ages=[5] * 25,
+    )
+    assert _extract(monkeypatch, facts).to_profile().child_ages == [5] * 20
 
 
 def test_ages_round_trip_through_the_carried_profile_json():

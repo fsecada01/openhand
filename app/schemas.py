@@ -351,6 +351,7 @@ class HouseholdProfile(BaseModel):
             updates.update(supplemental.model_dump(exclude_none=True))
         if "state" in updates:
             updates["state"] = updates["state"].upper()
+        self._ignore_a_bare_zero_count(updates)
         self._sanitize_age_lists(updates)
         self._keep_totals_holding_receipts(updates)
         self._drop_carried_ages_contradicting_count(updates)
@@ -404,6 +405,25 @@ class HouseholdProfile(BaseModel):
             if stated is None or stated <= receipts:
                 updates[field] = max(carried + change, 0)
 
+    def _ignore_a_bare_zero_count(self, updates: dict) -> None:
+        """Take a 0 `num_children` out of `updates` when the profile
+        already carries children, editing `updates` in place.
+
+        The schema is a nullable int, so a 0 the model returns for a
+        round about rent or income looks exactly like a stated "no
+        children". Believing it would switch off the EITC child tier
+        and Medicaid child coverage with no error, however the carried
+        children were recorded: with ages that cover the count the
+        validator would put the count back, but with partial ages
+        (5 children, one age: 5 became 1) or none (3 became 0) it
+        would not. So a 0 never lowers a carried count. The cost is
+        that a bare "actually, no kids" cannot take effect; a stated
+        positive count still can. With no carried children there is
+        nothing to protect and the 0 stands.
+        """
+        if updates.get("num_children") == 0 and self.num_children > 0:
+            del updates["num_children"]
+
     def _drop_carried_ages_contradicting_count(self, updates: dict) -> None:
         """Let a lower stated `num_children` stand, editing `updates`
         in place.
@@ -417,16 +437,11 @@ class HouseholdProfile(BaseModel):
         raises the count to them); only the carried list yields, and
         only when its under-19 ages are more than the corrected count.
 
-        A count of 0 is deliberately NOT read as a correction. The
-        schema is a nullable int, so a 0 the model returns for a round
-        about rent or income looks exactly like a stated "no children",
-        and erasing the carried children on it would switch off the
-        EITC child tier and Medicaid child coverage with no error. The
-        carried ages hold the count up instead, as they would without
-        a round at all.
+        A bare 0 never gets here: `_ignore_a_bare_zero_count` has
+        already taken it out of `updates`.
         """
         stated = updates.get("num_children")
-        if not stated or "child_ages" in updates:
+        if stated is None or "child_ages" in updates:
             return
         carried_under_19 = [a for a in self.child_ages or [] if a < 19]
         if len(carried_under_19) > stated:
@@ -443,15 +458,16 @@ class HouseholdProfile(BaseModel):
         below — the screen router catches any overlay failure and keeps
         the carried profile, which would silently discard every other
         fact the round stated. Ages of 19 and over are not children's
-        (see `_minors_only`) and are dropped from `child_ages`. A list
+        (see `_usable_ages`) and are dropped from `child_ages`. A list
         left with nothing usable means no age was stated this round, so
         the key is dropped and the carried list, and the count, survive.
         """
         for field in ("child_ages", "adult_ages"):
             if field in updates:
-                usable = _usable_ages(updates[field])
-                if field == "child_ages":
-                    usable = _minors_only(usable)
+                usable = _usable_ages(
+                    updates[field],
+                    under=CHILD_AGE_LIMIT if field == "child_ages" else None,
+                )
                 if usable is None:
                     del updates[field]
                 else:
@@ -645,7 +661,9 @@ class SupplementalFacts(
     """
 
 
-def _usable_ages(ages: list[int] | None) -> list[int] | None:
+def _usable_ages(
+    ages: list[int] | None, under: int | None = None
+) -> list[int] | None:
     """The ages that fit the profile, dropping what it would reject.
 
     `IntakeFacts` deliberately carries no range or length constraints
@@ -655,25 +673,21 @@ def _usable_ages(ages: list[int] | None) -> list[int] | None:
     Out-of-range entries (same bounds as `Age`) are dropped and an
     over-long list is capped at one household's worth; nothing left
     means no usable age was stated, i.e. None.
+
+    `under` keeps only ages below it. `child_ages` holds the children
+    `num_children` counts, and the model is told so, but it may still
+    file a 22-year-old there ("my oldest is 22"). That is not a
+    statement about the minors: it must neither pass for a full list of
+    the children nor reach the engine's count. The age is dropped
+    rather than moved to `adult_ages`, where a list replaced wholesale
+    each round would lose the carried adults, or gain a duplicate of
+    one already there. The filter runs before the cap, so minors listed
+    after twenty adult ages are not cut off.
     """
-    if not ages:
-        return None
-    return [a for a in ages if 0 <= a <= 130][:MAX_HOUSEHOLD] or None
-
-
-def _minors_only(ages: list[int] | None) -> list[int] | None:
-    """The children's ages: only those under 19, None if none are.
-
-    `child_ages` holds the children `num_children` counts, and the model
-    is told so, but it may still file a 22-year-old there ("my oldest
-    is 22"). That is not a statement about the minors: it must neither
-    pass for a full list of the children nor reach the engine's count.
-    The age is dropped rather than moved to `adult_ages`, where a list
-    replaced wholesale each round would lose the carried adults, or
-    gain a duplicate of one already there.
-    """
-    kept = [a for a in ages or [] if a < CHILD_AGE_LIMIT]
-    return kept or None
+    kept = [
+        a for a in ages or [] if 0 <= a <= 130 and (under is None or a < under)
+    ]
+    return kept[:MAX_HOUSEHOLD] or None
 
 
 class IntakeExtraction(IntakeFacts):
@@ -712,7 +726,7 @@ class IntakeExtraction(IntakeFacts):
             ),
             monthly_earned_income=self.monthly_earned_income,
             num_children=self.num_children or 0,
-            child_ages=_minors_only(_usable_ages(self.child_ages)),
+            child_ages=_usable_ages(self.child_ages, under=CHILD_AGE_LIMIT),
             adult_ages=_usable_ages(self.adult_ages),
             filing_status=self.filing_status or FilingStatus.single,
             has_elderly_or_disabled=self.has_elderly_or_disabled,
