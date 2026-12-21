@@ -948,6 +948,170 @@ def test_screen_phase_two_new_fact_regenerates_report(monkeypatch):
     assert seen["profile"].state == "NY"
 
 
+def _stub_phase_two(monkeypatch, facts):
+    """Phase 2 with `facts` as the round's extraction and everything
+    downstream stubbed, so only the router's own decisions show."""
+    from app.routers import screen as screen_router
+    from app.schemas import Explanation, IntakeExtraction, SupplementalFacts
+
+    monkeypatch.setattr(
+        screen_router.intake,
+        "extract",
+        lambda n, **_: IntakeExtraction(**facts),
+    )
+    monkeypatch.setattr(
+        screen_router.supplemental_mod,
+        "extract_supplemental",
+        lambda n: SupplementalFacts(),
+    )
+    monkeypatch.setattr(
+        screen_router.explain_mod,
+        "explain",
+        lambda p, d: Explanation(intro="intro", sections=[], closing=""),
+    )
+    monkeypatch.setattr(
+        screen_router.resource_search, "search_for_gaps", lambda p, d: []
+    )
+    monkeypatch.setattr(
+        screen_router.resource_search,
+        "search_for_question",
+        lambda q, s: None,
+    )
+
+
+def _post_phase_two(profile, narrative):
+    with TestClient(app) as client:
+        return client.post(
+            "/screen",
+            data={
+                "narrative": narrative,
+                "prior_narrative": "help",
+                "round_num": 4,
+                "reported": "1",
+                "profile_json": profile.model_dump_json(),
+            },
+        )
+
+
+def _carried_children():
+    from app.schemas import HouseholdProfile
+
+    return HouseholdProfile(
+        state="NY",
+        household_size=4,
+        monthly_gross_income=2_000,
+        num_children=2,
+        child_ages=[4, 9],
+    )
+
+
+def test_screen_phase_two_asks_when_kids_are_restated_as_adults(monkeypatch):
+    """Carried children aged 4 and 9, then "my kids are 22 and 25": the
+    children stay, and the person is asked what they meant."""
+    _stub_phase_two(monkeypatch, {"child_ages": [22, 25]})
+    resp = _post_phase_two(_carried_children(), "my kids are 22 and 25")
+    assert resp.status_code == 200
+    assert "Quick check on your children" in resp.text
+    assert "2 children under 19 (ages 4 and 9)" in resp.text
+    carried = _hidden_value(resp.text, "profile_json")
+    assert carried is not None
+    assert "&#34;num_children&#34;:2" in carried
+
+
+def test_screen_phase_two_asks_next_to_a_regenerated_report(monkeypatch):
+    _stub_phase_two(
+        monkeypatch, {"child_ages": [22, 25], "monthly_gross_income": 1_000}
+    )
+    resp = _post_phase_two(_carried_children(), "kids are 22, 25; pay is 1000")
+    assert resp.status_code == 200
+    assert "What we found" in resp.text
+    assert "Quick check on your children" in resp.text
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {},
+        {"monthly_gross_income": 1_000},
+        {"child_ages": [4, 9]},
+        {"child_ages": [4, 22]},
+    ],
+)
+def test_screen_phase_two_does_not_ask_otherwise(monkeypatch, facts):
+    _stub_phase_two(monkeypatch, facts)
+    resp = _post_phase_two(_carried_children(), "anything")
+    assert resp.status_code == 200
+    assert "Quick check on your children" not in resp.text
+
+
+def test_screen_phase_two_asks_when_a_bare_zero_is_ignored(monkeypatch):
+    """ "No kids" cannot remove carried children, so say so instead of
+    changing nothing in silence."""
+    _stub_phase_two(monkeypatch, {"num_children": 0})
+    resp = _post_phase_two(_carried_children(), "actually, no kids")
+    assert resp.status_code == 200
+    assert "Quick check on your children" in resp.text
+    assert "2 children under 19 (ages 4 and 9)" in resp.text
+    carried = _hidden_value(resp.text, "profile_json")
+    assert carried is not None
+    assert "&#34;num_children&#34;:2" in carried
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"num_children": 1, "child_ages": [22]},
+        {"num_children": 3, "child_ages": [22, 25, 30]},
+    ],
+)
+def test_screen_phase_two_does_not_describe_replaced_children(
+    monkeypatch, facts
+):
+    """A round that states its own count changes the profile, so an
+    alert naming the carried children would be false."""
+    _stub_phase_two(monkeypatch, facts)
+    resp = _post_phase_two(_carried_children(), "kids")
+    assert resp.status_code == 200
+    assert "Quick check on your children" not in resp.text
+
+
+def test_screen_phase_two_alert_points_at_the_box_only_when_there_is_one(
+    monkeypatch,
+):
+    _stub_phase_two(monkeypatch, {"child_ages": [22, 25]})
+    early = _post_phase_two(_carried_children(), "kids are 22 and 25")
+    assert "<textarea" in early.text
+    assert "below" in early.text.split("Quick check")[1].split("</div>")[0]
+
+    with TestClient(app) as client:
+        late = client.post(
+            "/screen",
+            data={
+                "narrative": "kids are 22 and 25",
+                "prior_narrative": "help",
+                "round_num": 10,
+                "reported": "1",
+                "profile_json": _carried_children().model_dump_json(),
+            },
+        )
+    assert "<textarea" not in late.text
+    alert = late.text.split("Quick check")[1].split("</div>")[0]
+    assert "below" not in alert
+    assert "start over" in alert
+
+
+def test_screen_phase_two_does_not_ask_with_no_carried_children(monkeypatch):
+    from app.schemas import HouseholdProfile
+
+    _stub_phase_two(monkeypatch, {"child_ages": [22, 25]})
+    profile = HouseholdProfile(
+        state="NY", household_size=4, monthly_gross_income=2_000
+    )
+    resp = _post_phase_two(profile, "my kids are 22 and 25")
+    assert resp.status_code == 200
+    assert "Quick check on your children" not in resp.text
+
+
 def test_pages_point_canonical_and_og_at_tech_domain():
     base = config.PUBLIC_BASE_URL
     with TestClient(app) as client:

@@ -22,7 +22,11 @@ from app.llm.client import LLMNotConfiguredError
 from app.llm.intake import ASK_PROMPTS
 from app.logging_utils import request_id_var
 from app.privacy import log_failure
-from app.schemas import Explanation, HouseholdProfile, IntakeExtraction
+from app.schemas import (
+    Explanation,
+    HouseholdProfile,
+    IntakeExtraction,
+)
 from app.services import disability_lookup, resource_search
 from app.ui import catalog
 
@@ -390,6 +394,7 @@ def _phase2_refresh(
     """
     question = addition or None
     merged = carried.model_copy()
+    children_check: dict = {}
     if addition:
         extraction, error = _extract_or_alert(addition, round_num)
         if error is not None:
@@ -408,6 +413,9 @@ def _phase2_refresh(
             # answer the question.
             log_failure(logger, "profile overlay failed; keeping carried")
             merged = carried.model_copy()
+        # Asked about last, on the merged profile, so the alert always
+        # describes the children the report below actually uses.
+        children_check = carried.children_check(extraction, merged)
 
     # The diagnosis scan is deterministic and cheap — always rerun it
     # on the full narrative so a newly-mentioned diagnosis counts as
@@ -434,6 +442,7 @@ def _phase2_refresh(
                 profile_json=_dump_carried_profile(carried),
                 round_num=round_num + 1,
                 offer_feedback=offer_feedback,
+                **children_check,
             )
         )
 
@@ -443,6 +452,7 @@ def _phase2_refresh(
         round_num=round_num,
         offer_feedback=offer_feedback,
         question=question,
+        children_check=children_check,
     )
 
 
@@ -489,6 +499,7 @@ def _render_report(
     round_num: int,
     offer_feedback: bool,
     question: str | None = None,
+    children_check: dict | None = None,
 ) -> HTMLResponse:
     """Run the engine + explanation + resource searches and render
     Results for an already-built profile.
@@ -538,5 +549,6 @@ def _render_report(
             profile_json=_dump_carried_profile(profile),
             round_num=round_num + 1,
             offer_feedback=offer_feedback,
+            **(children_check or {}),
         )
     )

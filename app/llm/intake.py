@@ -53,6 +53,15 @@ Rules:
   than monthly_gross_income.
 - household_size counts the people who live and eat together,
   including the person writing. "Me and my two kids" = 3.
+- child_ages and adult_ages: list only the ages the person actually
+  stated, as whole years ("my kids are 4 and 9" -> child_ages [4, 9]).
+  Leave them null when no age was given; "a toddler" or "a teenager"
+  is not an age. If only some ages were given ("three kids, one is
+  5"), list just those. child_ages holds children under 19 — the same
+  children num_children counts — so a child 19 or older goes in
+  adult_ages. Set num_children only when the person stated a count;
+  never synthesize one from the ages listed. When a count was stated
+  and child_ages is known, the count is at least that many.
 - If the person names a city, you may set the state only when it is
   unambiguous (e.g. "Brooklyn" -> NY). Otherwise leave state null.
 - Never include names, phone numbers, or other identifying details in
@@ -86,6 +95,15 @@ def extract(narrative: str, round_num: int = 1) -> IntakeExtraction:
         template = CLARIFY_TEMPLATES[(round_num - 1) % len(CLARIFY_TEMPLATES)]
         topics = ", ".join(ASK_PROMPTS[f] for f in missing)
         question = template.format(topics=topics)
+    # num_children passes through exactly as the model stated it, or
+    # None. Deriving it here would synthesize a count from this round's
+    # text alone, and a phase-2 round that restates only one child's
+    # age ("three kids, one is 5") would then override the larger
+    # carried count — `updated_with` cannot tell a derived count from
+    # a stated one. The derivation lives on the profile instead:
+    # `HouseholdProfile._children_cover_stated_ages` raises the count
+    # to the under-19 ages it was given, whenever a profile is built
+    # (initially via `to_profile`, or overlaid via `updated_with`).
     return IntakeExtraction(
         **facts.model_dump(),
         missing_required=missing,

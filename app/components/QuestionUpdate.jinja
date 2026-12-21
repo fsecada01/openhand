@@ -1,4 +1,5 @@
-{#def question=None, search=None, prior_narrative="", profile_json="", round_num=1, offer_feedback=True #}
+{#def question=None, search=None, prior_narrative="", profile_json="", round_num=1, offer_feedback=True,
+   kept_children=0, kept_ages=None, check_kind=None #}
 {# Phase-2 response when the person's new text didn't change any
    household fact (typically a question rather than an update): the
    report above still stands, so instead of appending a duplicate of
@@ -26,6 +27,10 @@
     </p>
   </div>
 </div>
+{% if kept_children %}
+<ChildrenCheck :count="kept_children" :ages="kept_ages"
+               :kind="check_kind" :can_reply="offer_feedback" />
+{% endif %}
 {% if search %}
 <ResourceSearchCard :resource_searches="[search]" />
 {% endif %}

@@ -1,0 +1,34 @@
+{#def count, ages=None, kind="adults", can_reply=True #}
+{# Shown when a follow-up round either listed only grown-up ages or said
+   "no children" while the profile carries children (see
+   HouseholdProfile.children_check). The children were kept; this asks
+   what the person meant, since the text alone cannot say. `can_reply`
+   is False once the round limit has replaced the follow-up box, so the
+   text must not point at it. #}
+{% set who = ("1 child" if count == 1 else count ~ " children") ~ " under 19" %}
+{% if ages %}
+{% set listed = ages|join(", ") if ages|length == 1
+   else ages[:-1]|join(", ") ~ " and " ~ ages[-1] %}
+{% set who = who ~ " (" ~ ("age " if ages|length == 1 else "ages ")
+   ~ listed ~ ")" %}
+{% endif %}
+<div role="alert" class="alert alert-info mt-4">
+  <div>
+    <h3 class="font-semibold text-sm">Quick check on your children</h3>
+    <p class="text-sm">
+      {% if kind == "none" %}
+      Your update may have said you have no children, but we're still
+      counting {{ who }} from earlier, and a "none" can't remove
+      children already on your check. If that's wrong,
+      {% else %}
+      We're still counting {{ who }} from earlier. If the people you
+      just mentioned are additional grown children, there's nothing to
+      change. If they replace those children, or an age was a typo,
+      {% endif %}
+      {% if can_reply %}
+      tell us the right number and ages of children under 19 below, or
+      {% endif %}
+      <a href="/" class="link link-primary">start over</a>.
+    </p>
+  </div>
+</div>

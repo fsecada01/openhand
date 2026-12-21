@@ -6,10 +6,20 @@ model can report what it could NOT find instead of guessing.
 """
 
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 REQUIRED_FIELDS = ("state", "household_size", "monthly_gross_income")
+
+# One member's age in years. The range is checked on the profile only:
+# the structured-output schema the LLM sees may not carry numeric
+# limits (see IntakeFacts).
+Age = Annotated[int, Field(ge=0, le=130)]
+# A household holds at most 20 people (see `household_size`).
+MAX_HOUSEHOLD = 20
+# `num_children` counts children under this age.
+CHILD_AGE_LIMIT = 19
 
 
 class FilingStatus(StrEnum):
@@ -52,6 +62,24 @@ class HouseholdProfile(BaseModel):
     # receipts together, so it is never more than the total.
     monthly_earned_income: float | None = Field(default=None, ge=0)
     num_children: int = Field(default=0, ge=0)
+    # None means no ages were stated, which is different from an empty
+    # list and from a guess. They may be partial: "three kids, one is
+    # 5" gives num_children 3 and child_ages [5]. Never fewer children
+    # than the under-19 ages stated (see `_children_cover_stated_ages`).
+    child_ages: list[Age] | None = Field(
+        default=None,
+        max_length=MAX_HOUSEHOLD,
+        description="Ages in years of the household's children under "
+        "19, only the ones whose age was stated. None if no age was "
+        "stated.",
+    )
+    adult_ages: list[Age] | None = Field(
+        default=None,
+        max_length=MAX_HOUSEHOLD,
+        description="Ages in years of the household's adults, including "
+        "the person asking, only the ones whose age was stated. None if "
+        "no age was stated.",
+    )
     filing_status: FilingStatus = FilingStatus.single
     # None means "never asked / not stated", which is different from an
     # explicit False: SNAP must not give a firm "no" off an unasked
@@ -93,6 +121,22 @@ class HouseholdProfile(BaseModel):
     monthly_business_expenses: float | None = Field(default=None, ge=0)
     monthly_w2_wages_from_business: float | None = Field(default=None, ge=0)
     monthly_k1_distributions: float | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _children_cover_stated_ages(self) -> "HouseholdProfile":
+        """num_children is never lower than the under-19 ages stated,
+        so a round that brings ages ("they're 4 and 9") can't leave a
+        carried count of 0 behind. A higher count stays: ages can be
+        partial. Ages 19+ never raise it — num_children counts children
+        under 19, so a disabled adult child or a 20-year-old in
+        `child_ages` must not inflate the count the engine uses. A
+        downward correction of the count is not reversed by stale
+        carried ages: `updated_with` drops a carried list that
+        contradicts an explicit correction before it gets here."""
+        under_19 = sum(1 for age in self.child_ages or [] if age < 19)
+        if under_19 > self.num_children:
+            self.num_children = under_19
+        return self
 
     @property
     def snap_elderly_or_disabled(self) -> bool | None:
@@ -307,8 +351,71 @@ class HouseholdProfile(BaseModel):
             updates.update(supplemental.model_dump(exclude_none=True))
         if "state" in updates:
             updates["state"] = updates["state"].upper()
+        self._ignore_a_bare_zero_count(updates)
+        self._sanitize_age_lists(updates)
         self._keep_totals_holding_receipts(updates)
+        self._drop_carried_ages_contradicting_count(updates)
         return HouseholdProfile(**{**self.model_dump(), **updates})
+
+    def restates_children_as_adults(self, facts: "IntakeFacts") -> bool:
+        """Whether this round lists ages of 19 and over where the
+        profile carries children, and no age under 19.
+
+        "My kids are 22 and 25" after the profile carries children aged
+        4 and 9 could mean extra grown children, or that an age was
+        mistyped; the text cannot say which. `updated_with` keeps the
+        carried children (dropping them on a guess was itself a High
+        finding), so the router uses this to ask the person instead.
+        Ages the profile would not accept do not count as a statement.
+        """
+        if self.num_children <= 0 or not facts.child_ages:
+            return False
+        return _usable_ages(facts.child_ages) is not None and (
+            _usable_ages(facts.child_ages, under=CHILD_AGE_LIMIT) is None
+        )
+
+    def states_no_children(self, facts: "IntakeFacts") -> bool:
+        """Whether this round says 0 children while children are carried.
+
+        `_ignore_a_bare_zero_count` drops that 0, so it changes nothing;
+        this lets the router say so instead of staying silent. The 0 may
+        also be the model's default for a round about something else, so
+        the alert it raises must not claim the person said it.
+        """
+        return self.num_children > 0 and facts.num_children == 0
+
+    def children_check(
+        self, facts: "IntakeFacts", merged: "HouseholdProfile"
+    ) -> dict:
+        """What to ask the person about their children after a round,
+        as the keyword arguments the alert component takes; empty when
+        there is nothing to ask.
+
+        The round either said "no children" (`check_kind` "none") or
+        listed only grown-up ages (`"adults"`), and the overlay kept the
+        carried children anyway. The alert describes what the report
+        uses, so it is raised only when `merged` still holds exactly the
+        carried children: a round that also stated its own count has
+        changed them, and naming the old ones would be false.
+        """
+        if self.states_no_children(facts):
+            kind = "none"
+        elif self.restates_children_as_adults(facts):
+            kind = "adults"
+        else:
+            return {}
+        if (
+            merged.num_children != self.num_children
+            or merged.child_ages != self.child_ages
+        ):
+            return {}
+        return {
+            "kept_children": merged.num_children,
+            "kept_ages": [
+                a for a in merged.child_ages or [] if a < CHILD_AGE_LIMIT
+            ],
+            "check_kind": kind,
+        }
 
     def _keep_totals_holding_receipts(self, updates: dict) -> None:
         """Keep the carried totals true when a round brings business
@@ -358,6 +465,74 @@ class HouseholdProfile(BaseModel):
             if stated is None or stated <= receipts:
                 updates[field] = max(carried + change, 0)
 
+    def _ignore_a_bare_zero_count(self, updates: dict) -> None:
+        """Take a 0 `num_children` out of `updates` when the profile
+        already carries children, editing `updates` in place.
+
+        The schema is a nullable int, so a 0 the model returns for a
+        round about rent or income looks exactly like a stated "no
+        children". Believing it would switch off the EITC child tier
+        and Medicaid child coverage with no error, however the carried
+        children were recorded: with ages that cover the count the
+        validator would put the count back, but with partial ages
+        (5 children, one age: 5 became 1) or none (3 became 0) it
+        would not. So a 0 never lowers a carried count. The cost is
+        that a bare "actually, no kids" cannot take effect; a stated
+        positive count still can. With no carried children there is
+        nothing to protect and the 0 stands.
+        """
+        if updates.get("num_children") == 0 and self.num_children > 0:
+            del updates["num_children"]
+
+    def _drop_carried_ages_contradicting_count(self, updates: dict) -> None:
+        """Let a lower stated `num_children` stand, editing `updates`
+        in place.
+
+        `exclude_none=True` means a round can never clear or shorten
+        the carried `child_ages` list, so a downward correction ("one
+        of them is staying with his dad, so one kid") would otherwise
+        be reversed by `_children_cover_stated_ages` at construction:
+        the stale carried list would pin the count back up. Ages stated
+        THIS round are fresh, not stale, and still win (the validator
+        raises the count to them); only the carried list yields, and
+        only when its under-19 ages are more than the corrected count.
+
+        A bare 0 never gets here: `_ignore_a_bare_zero_count` has
+        already taken it out of `updates`.
+        """
+        stated = updates.get("num_children")
+        if stated is None or "child_ages" in updates:
+            return
+        carried_under_19 = [a for a in self.child_ages or [] if a < 19]
+        if len(carried_under_19) > stated:
+            updates["child_ages"] = None
+
+    def _sanitize_age_lists(self, updates: dict) -> None:
+        """Keep only the ages the profile would accept, editing
+        `updates` in place.
+
+        The same guard `to_profile` applies via `_usable_ages`:
+        `IntakeFacts` deliberately carries no range or length limits,
+        so one impossible age from the model must not raise a
+        `ValidationError` inside the `HouseholdProfile` construction
+        below — the screen router catches any overlay failure and keeps
+        the carried profile, which would silently discard every other
+        fact the round stated. Ages of 19 and over are not children's
+        (see `_usable_ages`) and are dropped from `child_ages`. A list
+        left with nothing usable means no age was stated this round, so
+        the key is dropped and the carried list, and the count, survive.
+        """
+        for field in ("child_ages", "adult_ages"):
+            if field in updates:
+                usable = _usable_ages(
+                    updates[field],
+                    under=CHILD_AGE_LIMIT if field == "child_ages" else None,
+                )
+                if usable is None:
+                    del updates[field]
+                else:
+                    updates[field] = usable
+
 
 class IntakeFacts(BaseModel):
     """Structured-output schema for the intake LLM call itself.
@@ -396,7 +571,28 @@ class IntakeFacts(BaseModel):
         "and business receipts together), if distinguishable.",
     )
     num_children: int | None = Field(
-        default=None, description="Children under 19 in the household."
+        default=None,
+        description="Children under 19 in the household. Leave null "
+        "unless the person stated how many; null, not 0, when children "
+        "were not mentioned. 0 only if they said they have none.",
+    )
+    # Two more nullable fields than this took before: 15 of the 16
+    # union-typed parameters the structured-output API allows per
+    # request. One more and the intake call needs splitting, as the
+    # supplemental facts are (tests/test_household_ages.py guards it).
+    child_ages: list[int] | None = Field(
+        default=None,
+        description="Ages in years of the household's children under "
+        "19, only the ones whose age was explicitly stated, e.g. [4, "
+        "9]. Leave null if no child's age was stated; never estimate "
+        "from words like 'toddler' or 'teen'; a child 19 or older "
+        "belongs in adult_ages.",
+    )
+    adult_ages: list[int] | None = Field(
+        default=None,
+        description="Ages in years of the household's adults, "
+        "including the person writing, only the ones whose age was "
+        "explicitly stated. Leave null if none was stated.",
     )
     filing_status: FilingStatus | None = None
     has_elderly_or_disabled: bool | None = Field(
@@ -525,6 +721,35 @@ class SupplementalFacts(
     """
 
 
+def _usable_ages(
+    ages: list[int] | None, under: int | None = None
+) -> list[int] | None:
+    """The ages that fit the profile, dropping what it would reject.
+
+    `IntakeFacts` deliberately carries no range or length constraints
+    (the structured-output schema the LLM sees may not), and the
+    routers call `to_profile` unguarded, so one impossible age from the
+    model must not turn a whole screening into a `ValidationError`.
+    Out-of-range entries (same bounds as `Age`) are dropped and an
+    over-long list is capped at one household's worth; nothing left
+    means no usable age was stated, i.e. None.
+
+    `under` keeps only ages below it. `child_ages` holds the children
+    `num_children` counts, and the model is told so, but it may still
+    file a 22-year-old there ("my oldest is 22"). That is not a
+    statement about the minors: it must neither pass for a full list of
+    the children nor reach the engine's count. The age is dropped
+    rather than moved to `adult_ages`, where a list replaced wholesale
+    each round would lose the carried adults, or gain a duplicate of
+    one already there. The filter runs before the cap, so minors listed
+    after twenty adult ages are not cut off.
+    """
+    kept = [
+        a for a in ages or [] if 0 <= a <= 130 and (under is None or a < under)
+    ]
+    return kept[:MAX_HOUSEHOLD] or None
+
+
 class IntakeExtraction(IntakeFacts):
     """`IntakeFacts` plus the missing-fact bookkeeping the app needs.
 
@@ -561,6 +786,8 @@ class IntakeExtraction(IntakeFacts):
             ),
             monthly_earned_income=self.monthly_earned_income,
             num_children=self.num_children or 0,
+            child_ages=_usable_ages(self.child_ages, under=CHILD_AGE_LIMIT),
+            adult_ages=_usable_ages(self.adult_ages),
             filing_status=self.filing_status or FilingStatus.single,
             has_elderly_or_disabled=self.has_elderly_or_disabled,
             is_pregnant=bool(self.is_pregnant),
