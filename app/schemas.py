@@ -6,7 +6,7 @@ model can report what it could NOT find instead of guessing.
 """
 
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -807,6 +807,21 @@ class Status(StrEnum):
     undetermined = "undetermined"
 
 
+class Caveat(BaseModel):
+    """A fixed-text warning attached to a result, never a change to it.
+
+    The status stays whatever the program's rules produced; a caveat
+    says what that status does not cover. `certainty` is "applies" when
+    the stated facts settle that the caveat's rule reaches this
+    household, and "may_apply" when a missing fact leaves it open, so
+    the wording can say so instead of staying silent.
+    """
+
+    code: str
+    certainty: Literal["applies", "may_apply"]
+    text: str
+
+
 class Determination(BaseModel):
     """Auditable per-program result from the deterministic engine."""
 
@@ -819,6 +834,7 @@ class Determination(BaseModel):
     data_vintage: str
     source_url: str
     data_stale: bool = False
+    caveats: list[Caveat] = Field(default_factory=list)
 
 
 class ExplanationSection(BaseModel):

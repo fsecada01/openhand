@@ -1,0 +1,234 @@
+"""SNAP work-requirement time limit caveat (E0-T3, issue #3).
+
+The 2025 act (P.L. 119-21, FNS implementation memo "OBBB Implementation
+SNAP ABAWD Exceptions Revised") made adults 18-64 subject to a 3-month
+limit in any 36 months unless they work or train about 20 hours a week
+or fit an exception. The only dependent-child exception left is a child
+under 14, and the veteran, homeless and former-foster-youth exceptions
+are gone. The caveat never changes the status; it is a warning on a
+result that would otherwise read as a plain "likely eligible".
+"""
+
+from datetime import date
+from typing import Any
+
+import pytest
+
+from app.engine import evaluate, snap
+from app.engine import thresholds as t
+from app.llm import explain
+from app.schemas import Caveat, Determination, HouseholdProfile, Status
+from app.ui import catalog
+
+AS_OF = date(2026, 6, 1)
+
+
+def _profile(**overrides) -> HouseholdProfile:
+    base: dict[str, Any] = dict(
+        state="OH",
+        household_size=1,
+        monthly_gross_income=1_000,
+        monthly_earned_income=1_000,
+        adult_age=34,
+    )
+    base.update(overrides)
+    return HouseholdProfile(**base)
+
+
+def _certainty(profile: HouseholdProfile) -> str | None:
+    caveat = snap.time_limit_caveat(profile)
+    return caveat.certainty if caveat else None
+
+
+# --- who it applies to -----------------------------------------------
+
+
+def test_an_adult_with_no_children_gets_the_firm_caveat():
+    caveat = snap.time_limit_caveat(_profile())
+    assert caveat is not None
+    assert caveat.code == "snap_time_limit"
+    assert caveat.certainty == "applies"
+    assert "3 months" in caveat.text
+    assert "18 to 64" in caveat.text
+
+
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [(18, "applies"), (34, "applies"), (64, "applies"), (65, None)],
+)
+def test_the_age_range_is_18_through_64(age, expected):
+    assert _certainty(_profile(adult_age=age)) == expected
+
+
+def test_every_adult_aged_65_or_over_means_no_caveat():
+    profile = _profile(household_size=2, adult_ages=[70, 68], adult_age=None)
+    assert _certainty(profile) is None
+
+
+def test_a_second_adult_of_unknown_age_keeps_it_possible():
+    profile = _profile(household_size=2, adult_ages=[70], adult_age=None)
+    assert _certainty(profile) == "may_apply"
+
+
+def test_an_unknown_age_says_it_may_apply_instead_of_staying_silent():
+    assert _certainty(_profile(adult_age=None)) == "may_apply"
+
+
+def test_one_known_working_age_adult_is_enough_for_the_firm_caveat():
+    profile = _profile(household_size=2, adult_ages=[40], adult_age=None)
+    assert _certainty(profile) == "applies"
+
+
+# --- dependent children ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ages", "expected"),
+    [([5], None), ([13], None), ([14], "applies"), ([17], "applies")],
+)
+def test_only_a_child_under_14_is_an_exception(ages, expected):
+    profile = _profile(household_size=2, num_children=1, child_ages=ages)
+    assert _certainty(profile) == expected
+
+
+def test_children_of_unknown_age_say_it_may_apply():
+    profile = _profile(household_size=2, num_children=1)
+    assert _certainty(profile) == "may_apply"
+
+
+def test_partly_known_children_cannot_rule_out_one_under_14():
+    # three children, only a 15-year-old's age stated
+    profile = _profile(household_size=4, num_children=3, child_ages=[15])
+    assert _certainty(profile) == "may_apply"
+
+
+def test_a_stated_child_under_14_settles_it_even_with_others_unknown():
+    profile = _profile(household_size=4, num_children=3, child_ages=[10])
+    assert _certainty(profile) is None
+
+
+# --- exceptions the caveat must respect ------------------------------
+
+
+@pytest.mark.parametrize(
+    "fact",
+    [{"is_pregnant": True}, {"has_disability": True}, {"receives_ssdi": True}],
+)
+def test_a_pregnancy_or_disability_fact_means_no_caveat(fact):
+    assert _certainty(_profile(**fact)) is None
+
+
+def test_a_veteran_is_still_covered_and_told_so():
+    caveat = snap.time_limit_caveat(_profile(is_veteran=True))
+    assert caveat is not None
+    assert caveat.certainty == "applies"
+    assert "veteran" in caveat.text.lower()
+
+
+def test_no_veteran_sentence_for_everyone_else():
+    caveat = snap.time_limit_caveat(_profile())
+    assert caveat is not None
+    assert "veteran" not in caveat.text.lower()
+
+
+def test_an_elderly_or_disabled_flag_alone_only_softens_it():
+    # "60 or older" is still inside 18-64, so the flag is not an
+    # exception by itself; it cannot be read as one either.
+    profile = _profile(has_elderly_or_disabled=True)
+    assert _certainty(profile) == "may_apply"
+
+
+def test_the_native_american_exception_is_named():
+    caveat = snap.time_limit_caveat(_profile())
+    assert caveat is not None
+    assert "Native American" in caveat.text
+
+
+# --- where it is attached --------------------------------------------
+
+
+def _snap(profile: HouseholdProfile) -> Determination:
+    return next(
+        d for d in evaluate(profile, as_of=AS_OF) if d.program == "snap"
+    )
+
+
+def test_a_likely_eligible_result_carries_the_caveat_unchanged():
+    det = _snap(_profile())
+    assert det.status == Status.likely_eligible
+    assert [(c.code, c.certainty) for c in det.caveats] == [
+        ("snap_time_limit", "applies")
+    ]
+
+
+def test_the_status_is_the_same_with_and_without_the_caveat():
+    with_caveat = _snap(_profile())
+    without = _snap(_profile(has_disability=True, has_elderly_or_disabled=True))
+    assert with_caveat.status == without.status == Status.likely_eligible
+
+
+def test_a_possibly_eligible_result_carries_it_too():
+    # Over the gross limit, but a household with an elderly or
+    # disabled member skips that test, and the flag was never asked.
+    profile = _profile(monthly_gross_income=2_400, monthly_earned_income=2_400)
+    det = _snap(profile)
+    assert det.status == Status.possibly_eligible
+    assert [c.code for c in det.caveats] == ["snap_time_limit"]
+
+
+def test_a_firm_ineligible_result_carries_no_caveat():
+    profile = _profile(
+        monthly_gross_income=9_000,
+        monthly_earned_income=9_000,
+        has_elderly_or_disabled=False,
+    )
+    det = _snap(profile)
+    assert det.status == Status.likely_ineligible
+    assert det.caveats == []
+
+
+def test_alaska_and_hawaii_stay_undetermined_with_no_caveat():
+    det = _snap(_profile(state="AK"))
+    assert det.status == Status.undetermined
+    assert det.caveats == []
+
+
+def test_other_programs_carry_no_caveats():
+    for det in evaluate(_profile(), as_of=AS_OF):
+        if det.program != "snap":
+            assert det.caveats == []
+
+
+def test_the_active_year_screen_attaches_it_directly():
+    det = snap.screen(_profile(), t.SNAP_YEARS[t.SNAP_ACTIVE_YEAR])
+    assert [c.code for c in det.caveats] == ["snap_time_limit"]
+
+
+# --- how it reaches the person ---------------------------------------
+
+
+def test_the_card_shows_the_caveat_text():
+    det = _snap(_profile())
+    html = catalog.render("DeterminationCard", d=det)
+    assert det.caveats[0].text in html.replace("&#39;", "'")
+    assert "data-caveat" in html
+
+
+def test_a_card_without_caveats_has_no_caveat_block():
+    det = _snap(_profile(has_disability=True))
+    assert "data-caveat" not in catalog.render("DeterminationCard", d=det)
+
+
+def test_caveats_travel_in_the_api_payload():
+    payload = _snap(_profile()).model_dump(mode="json")
+    assert payload["caveats"][0]["code"] == "snap_time_limit"
+    assert payload["caveats"][0]["certainty"] == "applies"
+
+
+def test_the_explanation_prompt_keeps_caveats_in():
+    assert "caveat" in explain.SYSTEM.lower()
+
+
+def test_a_caveat_rejects_an_unknown_certainty():
+    with pytest.raises(ValueError):
+        Caveat(code="x", certainty="sure", text="t")  # type: ignore[arg-type]

@@ -305,6 +305,151 @@
         "medicaid_adult": "likely_ineligible",
         "eitc": "likely_ineligible"
       }
+    },
+    {
+      "name": "oh_single_adult_time_limit_applies",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 1: gross limit 1696, net limit 1305, standard deduction 209. Gross 1000 is under 1696; net = 1000 - 20% of 1000 (200) - 209 = 591, under 1305, so likely eligible. Age 34, no children, no disability or pregnancy: the firm caveat. Time limit (FNS OBBB ABAWD exceptions memo): adults 18-64 are subject unless an exception applies; a child under 14 in the household, pregnancy and disability are exceptions; veterans and homeless are not.",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_age": 34
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:applies"]
+      }
+    },
+    {
+      "name": "oh_single_adult_age_unknown_time_limit_may_apply",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 1: gross limit 1696, net limit 1305, standard deduction 209. Gross 1000 is under 1696; net = 1000 - 20% of 1000 (200) - 209 = 591, under 1305, so likely eligible. No age stated, so the caveat says it may apply.",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:may_apply"]
+      }
+    },
+    {
+      "name": "oh_adult_65_no_time_limit",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 1: gross limit 1696, net limit 1305, standard deduction 209. Gross 1000 is under 1696; net = 1000 - 20% of 1000 (200) - 209 = 591, under 1305, so likely eligible. Age 65 is past 64, so no caveat.",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_age": 65
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": []
+      }
+    },
+    {
+      "name": "oh_pregnant_adult_no_time_limit",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 1: gross limit 1696, net limit 1305, standard deduction 209. Gross 1000 is under 1696; net = 1000 - 20% of 1000 (200) - 209 = 591, under 1305, so likely eligible. Pregnancy is an exception, so no caveat.",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_age": 28, "is_pregnant": true
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": []
+      }
+    },
+    {
+      "name": "oh_disabled_adult_no_time_limit",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 1: gross limit 1696, net limit 1305, standard deduction 209. Gross 1000 is under 1696; net = 1000 - 20% of 1000 (200) - 209 = 591, under 1305, so likely eligible. A stated disability is an exception, so no caveat.",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_age": 45, "has_disability": true
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": []
+      }
+    },
+    {
+      "name": "oh_veteran_time_limit_still_applies",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 1: gross limit 1696, net limit 1305, standard deduction 209. Gross 1000 is under 1696; net = 1000 - 20% of 1000 (200) - 209 = 591, under 1305, so likely eligible. The veteran exception was removed on 2025-07-04, so the firm caveat stays. Time limit (FNS OBBB ABAWD exceptions memo): adults 18-64 are subject unless an exception applies; a child under 14 in the household, pregnancy and disability are exceptions; veterans and homeless are not.",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_age": 40, "is_veteran": true
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:applies"]
+      }
+    },
+    {
+      "name": "oh_parent_child_under_14_no_time_limit",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 2: gross limit 2292, net limit 1763, standard deduction 209. Gross 1500 is under 2292; net = 1500 - 300 - 209 = 991, under 1763, so likely eligible. A child aged 6 is under 14, so no caveat.",
+      "profile": {
+        "state": "OH", "household_size": 2,
+        "monthly_gross_income": 1500, "monthly_earned_income": 1500,
+        "num_children": 1, "child_ages": [6],
+        "adult_age": 34
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": []
+      }
+    },
+    {
+      "name": "oh_parent_child_14_time_limit_applies",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 2: gross limit 2292, net limit 1763, standard deduction 209. Gross 1500 is under 2292; net = 1500 - 300 - 209 = 991, under 1763, so likely eligible. A child aged 14 is not under 14, so the firm caveat applies.",
+      "profile": {
+        "state": "OH", "household_size": 2,
+        "monthly_gross_income": 1500, "monthly_earned_income": 1500,
+        "num_children": 1, "child_ages": [14],
+        "adult_age": 34
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:applies"]
+      }
+    },
+    {
+      "name": "oh_parent_child_age_unknown_time_limit_may_apply",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 2: gross limit 2292, net limit 1763, standard deduction 209. Gross 1500 is under 2292; net = 1500 - 300 - 209 = 991, under 1763, so likely eligible. The child's age is unknown, so it could be under 14 and the caveat says it may apply.",
+      "profile": {
+        "state": "OH", "household_size": 2,
+        "monthly_gross_income": 1500, "monthly_earned_income": 1500,
+        "num_children": 1, "adult_age": 34
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:may_apply"]
+      }
     }
   ]
 }

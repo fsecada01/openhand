@@ -85,6 +85,15 @@ When the data can't support an honest answer (AK/HI SNAP tables,
 exact per-state CHIP limits), OpenHand says **undetermined** and
 points to who can help — it never guesses.
 
+A SNAP result also carries a **work-rule caveat** when it applies: adults
+18 to 64 with no child under 14 at home can usually get SNAP for only
+3 months in 3 years unless they work or train about 20 hours a week or
+fit an exception (P.L. 119-21; [USDA memo](https://www.fns.usda.gov/snap/obbb-abawd-exemptions-implementation)).
+The caveat never changes the status. It says "may apply" when ages are
+missing, and a disability, pregnancy or child under 14 removes it. Not
+modeled: caring for an incapacitated person, student status, hours
+worked, and state exemptions or area waivers.
+
 ## 🚀 Quickstart
 
 ```bash

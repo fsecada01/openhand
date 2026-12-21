@@ -28,6 +28,11 @@ Hard rules:
   plainly that the screener couldn't tell and who can. If
   `data_stale` is true, say the screener's figures are out of date
   for this program, not that the person's situation is unclear.
+- A determination may carry `caveats`: fixed warnings about what its
+  status does not cover. When a program has one, say it in that
+  program's section in plain words and keep its certainty ("applies"
+  versus "may apply"). Never drop, soften, or contradict a caveat, and
+  never let it change the status you describe.
 - These are screening estimates, not decisions — only the agency that
   runs each program can decide. Say this once, simply, in the intro
   or closing — not repeated per program.
