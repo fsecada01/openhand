@@ -578,7 +578,9 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
         profile.adult_age is not None
         and TIME_LIMIT_MIN_AGE <= profile.adult_age <= TIME_LIMIT_MAX_AGE
     )
-    adults = max(profile.household_size - profile.num_children, 1)
+    # No floor at 1: when every member is a child there is no adult,
+    # stated or not, so no unknown adult age can keep the caveat open.
+    adults = max(profile.household_size - profile.num_children, 0)
     some_adult_age_unknown = adults > len(stated_adults)
     children_settled = profile.num_children == 0 or (
         profile.child_ages is not None

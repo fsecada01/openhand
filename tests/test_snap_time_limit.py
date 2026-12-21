@@ -96,6 +96,18 @@ def test_children_of_unknown_age_say_it_may_apply():
     assert _certainty(profile) == "may_apply"
 
 
+def test_a_household_of_only_children_has_no_caveat():
+    # Everyone's 16 and 17: no member can be subject to the time limit,
+    # and there is no unstated adult age to keep it open.
+    profile = _profile(
+        household_size=2,
+        num_children=2,
+        child_ages=[16, 17],
+        adult_age=None,
+    )
+    assert _certainty(profile) is None
+
+
 def test_partly_known_children_cannot_rule_out_one_under_14():
     # three children, only a 15-year-old's age stated
     profile = _profile(household_size=4, num_children=3, child_ages=[15])
