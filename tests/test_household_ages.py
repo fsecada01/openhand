@@ -501,3 +501,35 @@ def test_ages_round_trip_through_the_carried_profile_json():
     p = _profile(child_ages=[4, 9], adult_ages=[34])
     again = HouseholdProfile.model_validate_json(p.model_dump_json())
     assert again == p
+
+
+# --- restating the carried children as adults ------------------------
+#
+# "My kids are 22 and 25" after the profile carries children aged 4 and
+# 9 cannot be told from "my oldest is 22": the people may be additional
+# grown children, or an age may have been mistyped. So the count is kept
+# (see `test_updated_with_adult_only_child_ages_leave_the_count_alone`)
+# and the person is asked, using this check.
+
+
+@pytest.mark.parametrize(
+    ("carried", "ages", "expected"),
+    [
+        ({"num_children": 2, "child_ages": [4, 9]}, [22, 25], True),
+        ({"num_children": 3}, [22], True),
+        ({"num_children": 2, "child_ages": [4, 9]}, [19], True),
+        # nothing carried to ask about
+        ({"num_children": 0}, [22], False),
+        # a minor is stated this round, so it is not only adults
+        ({"num_children": 2, "child_ages": [4, 9]}, [4, 22], False),
+        ({"num_children": 2, "child_ages": [4, 9]}, [3], False),
+        # no ages stated, or none the profile would accept
+        ({"num_children": 2, "child_ages": [4, 9]}, None, False),
+        ({"num_children": 2, "child_ages": [4, 9]}, [], False),
+        ({"num_children": 2, "child_ages": [4, 9]}, [200], False),
+    ],
+)
+def test_restates_children_as_adults(carried, ages, expected):
+    profile = _profile(**carried)
+    facts = IntakeFacts(child_ages=ages)
+    assert profile.restates_children_as_adults(facts) is expected

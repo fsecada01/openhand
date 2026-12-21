@@ -357,6 +357,23 @@ class HouseholdProfile(BaseModel):
         self._drop_carried_ages_contradicting_count(updates)
         return HouseholdProfile(**{**self.model_dump(), **updates})
 
+    def restates_children_as_adults(self, facts: "IntakeFacts") -> bool:
+        """Whether this round lists ages of 19 and over where the
+        profile carries children, and no age under 19.
+
+        "My kids are 22 and 25" after the profile carries children aged
+        4 and 9 could mean extra grown children, or that an age was
+        mistyped; the text cannot say which. `updated_with` keeps the
+        carried children (dropping them on a guess was itself a High
+        finding), so the router uses this to ask the person instead.
+        Ages the profile would not accept do not count as a statement.
+        """
+        if self.num_children <= 0 or not facts.child_ages:
+            return False
+        return _usable_ages(facts.child_ages) is not None and (
+            _usable_ages(facts.child_ages, under=CHILD_AGE_LIMIT) is None
+        )
+
     def _keep_totals_holding_receipts(self, updates: dict) -> None:
         """Keep the carried totals true when a round brings business
         receipts, by editing `updates` in place.

@@ -1,0 +1,25 @@
+{#def count, ages=None #}
+{# Shown when a follow-up round listed only grown-up ages where the
+   profile carries children (see HouseholdProfile.
+   restates_children_as_adults). The children were kept; this asks
+   what the person meant, since the text alone cannot say. #}
+{% set who = ("1 child" if count == 1 else count ~ " children") ~ " under 19" %}
+{% if ages %}
+{% set listed = ages|join(", ") if ages|length == 1
+   else ages[:-1]|join(", ") ~ " and " ~ ages[-1] %}
+{% set who = who ~ " (" ~ ("age " if ages|length == 1 else "ages ")
+   ~ listed ~ ")" %}
+{% endif %}
+<div role="alert" class="alert alert-info mt-4">
+  <div>
+    <h3 class="font-semibold text-sm">Quick check on your children</h3>
+    <p class="text-sm">
+      We're still counting {{ who }} from earlier. If the
+      people you just mentioned are additional grown children, there's
+      nothing to change. If they replace those children, or an age was a
+      typo, tell us the right number and ages of children under 19
+      below, or
+      <a href="/" class="link link-primary">start over</a>.
+    </p>
+  </div>
+</div>
