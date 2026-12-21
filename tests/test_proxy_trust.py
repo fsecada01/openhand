@@ -41,18 +41,30 @@ TRUSTED_PROXY = "127.0.0.1"
 def _shipped_trust_default():
     """Return the test proxy address, pinning the trust setting the app
     ships with instead of adapting to whatever FORWARDED_ALLOW_IPS the
-    environment happens to set. A developer shell or stack.env that
-    sets its own list skips these tests rather than failing them: they
-    verify the shipped default, not a deployment's value."""
+    environment happens to set. An environment that sets its own list
+    FAILS these tests: they verify the shipped default, and a run that
+    silently skipped them would report green without checking it."""
     trusted = config.FORWARDED_ALLOW_IPS
     if [host.strip() for host in trusted.split(",") if host.strip()] != [
         TRUSTED_PROXY
     ]:
-        pytest.skip(
+        pytest.fail(
             "these tests verify the shipped default FORWARDED_ALLOW_IPS "
-            f"(loopback only); this environment sets {trusted!r}"
+            f"(loopback only); this environment sets {trusted!r}. Unset "
+            "it to run them."
         )
     return TRUSTED_PROXY
+
+
+def test_the_shipped_trust_default_check_fails_on_another_list(monkeypatch):
+    monkeypatch.setattr(config, "FORWARDED_ALLOW_IPS", "10.0.0.1")
+    with pytest.raises(pytest.fail.Exception, match="10.0.0.1"):
+        _shipped_trust_default()
+
+
+def test_the_shipped_trust_default_check_passes_on_loopback(monkeypatch):
+    monkeypatch.setattr(config, "FORWARDED_ALLOW_IPS", "127.0.0.1")
+    assert _shipped_trust_default() == TRUSTED_PROXY
 
 
 # RATE_LIMIT_SCREEN defaults to 10/minute. 25 attempts exhaust any
