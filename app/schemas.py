@@ -374,6 +374,49 @@ class HouseholdProfile(BaseModel):
             _usable_ages(facts.child_ages, under=CHILD_AGE_LIMIT) is None
         )
 
+    def states_no_children(self, facts: "IntakeFacts") -> bool:
+        """Whether this round says 0 children while children are carried.
+
+        `_ignore_a_bare_zero_count` drops that 0, so it changes nothing;
+        this lets the router say so instead of staying silent. The 0 may
+        also be the model's default for a round about something else, so
+        the alert it raises must not claim the person said it.
+        """
+        return self.num_children > 0 and facts.num_children == 0
+
+    def children_check(
+        self, facts: "IntakeFacts", merged: "HouseholdProfile"
+    ) -> dict:
+        """What to ask the person about their children after a round,
+        as the keyword arguments the alert component takes; empty when
+        there is nothing to ask.
+
+        The round either said "no children" (`check_kind` "none") or
+        listed only grown-up ages (`"adults"`), and the overlay kept the
+        carried children anyway. The alert describes what the report
+        uses, so it is raised only when `merged` still holds exactly the
+        carried children: a round that also stated its own count has
+        changed them, and naming the old ones would be false.
+        """
+        if self.states_no_children(facts):
+            kind = "none"
+        elif self.restates_children_as_adults(facts):
+            kind = "adults"
+        else:
+            return {}
+        if (
+            merged.num_children != self.num_children
+            or merged.child_ages != self.child_ages
+        ):
+            return {}
+        return {
+            "kept_children": merged.num_children,
+            "kept_ages": [
+                a for a in merged.child_ages or [] if a < CHILD_AGE_LIMIT
+            ],
+            "check_kind": kind,
+        }
+
     def _keep_totals_holding_receipts(self, updates: dict) -> None:
         """Keep the carried totals true when a round brings business
         receipts, by editing `updates` in place.

@@ -1,10 +1,11 @@
 {#def explanation, determinations, resource_searches=None, prior_narrative="", profile_json="", round_num=1, offer_feedback=True,
-   kept_children=0, kept_ages=None #}
+   kept_children=0, kept_ages=None, check_kind=None #}
 <h2 class="font-display text-3xl font-semibold mb-4">
   What we found
 </h2>
 {% if kept_children %}
-<ChildrenCheck :count="kept_children" :ages="kept_ages" />
+<ChildrenCheck :count="kept_children" :ages="kept_ages"
+               :kind="check_kind" :can_reply="offer_feedback" />
 {% endif %}
 <NextSteps :determinations="determinations" />
 <ExplanationCard :explanation="explanation" />

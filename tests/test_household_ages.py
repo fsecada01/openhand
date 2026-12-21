@@ -533,3 +533,80 @@ def test_restates_children_as_adults(carried, ages, expected):
     profile = _profile(**carried)
     facts = IntakeFacts(child_ages=ages)
     assert profile.restates_children_as_adults(facts) is expected
+
+
+# --- what the alert is built from ------------------------------------
+
+
+def test_states_no_children_only_with_carried_children():
+    assert _profile(num_children=2).states_no_children(
+        IntakeFacts(num_children=0)
+    )
+    assert not _profile(num_children=0).states_no_children(
+        IntakeFacts(num_children=0)
+    )
+    assert not _profile(num_children=2).states_no_children(IntakeFacts())
+    assert not _profile(num_children=2).states_no_children(
+        IntakeFacts(num_children=1)
+    )
+
+
+def _check(carried: HouseholdProfile, **facts) -> dict:
+    parsed = IntakeFacts(**facts)
+    return carried.children_check(parsed, carried.updated_with(parsed))
+
+
+def test_children_check_describes_the_children_the_report_keeps():
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    assert _check(carried, child_ages=[22, 25]) == {
+        "kept_children": 2,
+        "kept_ages": [4, 9],
+        "check_kind": "adults",
+    }
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        # a stated count changes what the report uses, so the alert
+        # would describe children the profile no longer holds
+        {"num_children": 3, "child_ages": [22, 25, 30]},
+        {"num_children": 1, "child_ages": [22]},
+        {"num_children": 1, "child_ages": [22, 25]},
+    ],
+)
+def test_children_check_is_silent_when_the_count_changed(facts):
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    assert _check(carried, **facts) == {}
+
+
+def test_children_check_still_asks_when_a_stated_count_matches():
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    result = _check(carried, num_children=2, child_ages=[22, 25])
+    assert result["kept_children"] == 2
+    assert result["check_kind"] == "adults"
+
+
+def test_children_check_asks_when_a_bare_zero_was_ignored():
+    carried = _profile(num_children=3, child_ages=[4, 9, 12])
+    assert _check(carried, num_children=0) == {
+        "kept_children": 3,
+        "kept_ages": [4, 9, 12],
+        "check_kind": "none",
+    }
+
+
+def test_children_check_prefers_none_over_adults_when_both_are_stated():
+    carried = _profile(num_children=2, child_ages=[4, 9])
+    result = _check(carried, num_children=0, child_ages=[22, 25])
+    assert result["check_kind"] == "none"
+
+
+def test_children_check_is_silent_for_a_zero_with_no_carried_children():
+    assert _check(_profile(num_children=0), num_children=0) == {}
+
+
+def test_children_check_without_carried_ages_lists_none():
+    carried = _profile(num_children=3)
+    result = _check(carried, num_children=0)
+    assert result["kept_ages"] == []

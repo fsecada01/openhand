@@ -1044,6 +1044,62 @@ def test_screen_phase_two_does_not_ask_otherwise(monkeypatch, facts):
     assert "Quick check on your children" not in resp.text
 
 
+def test_screen_phase_two_asks_when_a_bare_zero_is_ignored(monkeypatch):
+    """ "No kids" cannot remove carried children, so say so instead of
+    changing nothing in silence."""
+    _stub_phase_two(monkeypatch, {"num_children": 0})
+    resp = _post_phase_two(_carried_children(), "actually, no kids")
+    assert resp.status_code == 200
+    assert "Quick check on your children" in resp.text
+    assert "2 children under 19 (ages 4 and 9)" in resp.text
+    carried = _hidden_value(resp.text, "profile_json")
+    assert carried is not None
+    assert "&#34;num_children&#34;:2" in carried
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        {"num_children": 1, "child_ages": [22]},
+        {"num_children": 3, "child_ages": [22, 25, 30]},
+    ],
+)
+def test_screen_phase_two_does_not_describe_replaced_children(
+    monkeypatch, facts
+):
+    """A round that states its own count changes the profile, so an
+    alert naming the carried children would be false."""
+    _stub_phase_two(monkeypatch, facts)
+    resp = _post_phase_two(_carried_children(), "kids")
+    assert resp.status_code == 200
+    assert "Quick check on your children" not in resp.text
+
+
+def test_screen_phase_two_alert_points_at_the_box_only_when_there_is_one(
+    monkeypatch,
+):
+    _stub_phase_two(monkeypatch, {"child_ages": [22, 25]})
+    early = _post_phase_two(_carried_children(), "kids are 22 and 25")
+    assert "<textarea" in early.text
+    assert "below" in early.text.split("Quick check")[1].split("</div>")[0]
+
+    with TestClient(app) as client:
+        late = client.post(
+            "/screen",
+            data={
+                "narrative": "kids are 22 and 25",
+                "prior_narrative": "help",
+                "round_num": 10,
+                "reported": "1",
+                "profile_json": _carried_children().model_dump_json(),
+            },
+        )
+    assert "<textarea" not in late.text
+    alert = late.text.split("Quick check")[1].split("</div>")[0]
+    assert "below" not in alert
+    assert "start over" in alert
+
+
 def test_screen_phase_two_does_not_ask_with_no_carried_children(monkeypatch):
     from app.schemas import HouseholdProfile
 

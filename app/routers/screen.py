@@ -23,7 +23,6 @@ from app.llm.intake import ASK_PROMPTS
 from app.logging_utils import request_id_var
 from app.privacy import log_failure
 from app.schemas import (
-    CHILD_AGE_LIMIT,
     Explanation,
     HouseholdProfile,
     IntakeExtraction,
@@ -400,14 +399,6 @@ def _phase2_refresh(
         extraction, error = _extract_or_alert(addition, round_num)
         if error is not None:
             return error
-        if carried.restates_children_as_adults(extraction):
-            # The overlay keeps the carried children; ask what was meant.
-            children_check = {
-                "kept_children": carried.num_children,
-                "kept_ages": [
-                    a for a in carried.child_ages or [] if a < CHILD_AGE_LIMIT
-                ],
-            }
         try:
             supplemental = supplemental_mod.extract_supplemental(addition)
         except Exception:
@@ -422,6 +413,9 @@ def _phase2_refresh(
             # answer the question.
             log_failure(logger, "profile overlay failed; keeping carried")
             merged = carried.model_copy()
+        # Asked about last, on the merged profile, so the alert always
+        # describes the children the report below actually uses.
+        children_check = carried.children_check(extraction, merged)
 
     # The diagnosis scan is deterministic and cheap — always rerun it
     # on the full narrative so a newly-mentioned diagnosis counts as
