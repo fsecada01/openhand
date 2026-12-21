@@ -580,13 +580,18 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
     )
     adults = max(profile.household_size - profile.num_children, 1)
     some_adult_age_unknown = adults > len(stated_adults)
-    if not working_age_known and not some_adult_age_unknown:
-        return None
-
     children_settled = profile.num_children == 0 or (
         profile.child_ages is not None
         and len(profile.child_ages) >= profile.num_children
     )
+    # Children whose ages are not all stated cannot rule out one in the
+    # 18-64 range, so silence is reserved for a fully settled household.
+    if (
+        not working_age_known
+        and not some_adult_age_unknown
+        and children_settled
+    ):
+        return None
     firm = (
         working_age_known
         and children_settled
