@@ -807,6 +807,21 @@ class Status(StrEnum):
     undetermined = "undetermined"
 
 
+class Caveat(BaseModel):
+    """A rule the income tests never reached, reported beside the result.
+
+    Carried separately from `reasons` and `status` on purpose: the
+    result stands on its own, and a household that passes the tests must
+    not be downgraded to say something extra about it (see
+    `app.engine.snap.time_limit_caveat`).
+    """
+
+    text: str = Field(
+        description="Plain-language warning about a rule that applies "
+        "alongside the result, and what the household can do about it."
+    )
+
+
 class Determination(BaseModel):
     """Auditable per-program result from the deterministic engine."""
 
@@ -819,6 +834,7 @@ class Determination(BaseModel):
     data_vintage: str
     source_url: str
     data_stale: bool = False
+    caveat: Caveat | None = None
 
 
 class ExplanationSection(BaseModel):

@@ -16,6 +16,12 @@ one exception is an elderly/disabled household whose estimated net
 income is more than SNAP_ELDERLY_CEILING_MULTIPLE times the net limit:
 policy has no hard ceiling, so that cutoff is a screening judgment call.
 
+The income tests are not the whole program: a working-age adult without
+a young child, a disability, or a pregnancy is capped at three months of
+SNAP in a 36-month period under the work-requirement time limit, so
+`time_limit_caveat` reports that beside the result instead of letting
+"likely eligible" stand alone.
+
 Three facts can be unstated, and each is handled rather than guessed:
 the elderly/disabled flag (a "no" from an unasked question must not
 produce a firm ineligible), how much income is earned (it decides
@@ -28,6 +34,7 @@ from typing import NamedTuple
 
 from app.engine import thresholds as t
 from app.schemas import (
+    Caveat,
     Determination,
     HouseholdProfile,
     Status,
@@ -36,6 +43,30 @@ from app.schemas import (
 APPLY_URL = "https://www.fns.usda.gov/snap/state-directory"
 PROGRAM_NAME = "SNAP (food assistance)"
 SOURCE_URL = t.SNAP_YEARS[t.SNAP_ACTIVE_YEAR].source_url
+
+# --- the work-requirement time limit ------------------------------------
+#
+# A 2025 change (effective 2025-07-04) raised the age above which the
+# limit stops applying to 64, narrowed the dependent-child exemption to a
+# child under 14, and removed the exemptions for homeless people,
+# veterans, and foster youth. The income tests say nothing about it, so a
+# childless adult who passes them would be told "likely eligible" with no
+# mention of the three-month cap (issue #3).
+
+TIME_LIMIT_AGE_MIN = 18
+TIME_LIMIT_AGE_MAX = 64
+TIME_LIMIT_CHILD_AGE = 14
+TIME_LIMIT_MONTHS = 3
+TIME_LIMIT_PERIOD_MONTHS = 36
+
+_TIME_LIMIT_RULE = (
+    f"an adult aged {TIME_LIMIT_AGE_MIN}-{TIME_LIMIT_AGE_MAX} who lives "
+    f"with no child under {TIME_LIMIT_CHILD_AGE}, and who has no "
+    "disability and is not pregnant, is limited to "
+    f"{TIME_LIMIT_MONTHS} months of SNAP in any {TIME_LIMIT_PERIOD_MONTHS}"
+    "-month period unless they meet a work requirement (a job, a work "
+    "program, or another qualifying activity)"
+)
 
 
 def _screen_det(
@@ -399,8 +430,89 @@ def _screen_known(
     )
 
 
+def _stated_adult_ages(profile: HouseholdProfile) -> list[int]:
+    """Every adult age the household stated, however it arrived: the
+    person asking (`adult_age`) and the list of everyone's (`adult_ages`,
+    from E0-T4). Either may be missing, and both may be partial."""
+    ages = [] if profile.adult_age is None else [profile.adult_age]
+    return ages + list(profile.adult_ages or [])
+
+
+def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
+    """SNAP's work-requirement time limit, when this household may face
+    it, else None.
+
+    The limit runs to 64 since the 2025 change, and a child under 14, a
+    disability, or a pregnancy takes a person out of the work
+    requirement. A household SNAP already screens as elderly/disabled is
+    read the same way here: it is not the childless working-age adult
+    the caveat describes, and its exemption rests on the same ground
+    (SSDI counts as disability to SNAP in its own right, 7 CFR 271.2 —
+    see `HouseholdProfile.snap_elderly_or_disabled`, so a household
+    that only mentioned SSDI does not get a caveat the flagged version
+    of the same household does not). The veteran and homeless
+    exemptions were removed, so neither `is_veteran` nor a homeless fact
+    suppresses this.
+
+    No age stated is not the same as no time limit: the person most
+    likely to need the warning is the one whose age was never asked, so
+    that reads as a hedged caveat rather than silence.
+    """
+    if (
+        profile.has_disability
+        or profile.is_pregnant
+        # SNAP's own elderly/disabled rule, which resolves SSDI to True:
+        # someone in the household is exempt, so the limit does not bind
+        # the people it screens for.
+        or profile.snap_elderly_or_disabled is True
+    ):
+        return None
+    if any(age < TIME_LIMIT_CHILD_AGE for age in profile.child_ages or []):
+        return None
+
+    adult_ages = _stated_adult_ages(profile)
+    if adult_ages and not any(
+        TIME_LIMIT_AGE_MIN <= age <= TIME_LIMIT_AGE_MAX for age in adult_ages
+    ):
+        # Every stated adult is under the range or past it, so the limit
+        # binds nobody here.
+        return None
+
+    # Children counted but their ages never given: the under-14
+    # exemption may well apply, so don't assert that it doesn't.
+    if not adult_ages or (profile.num_children and not profile.child_ages):
+        return Caveat(
+            text=(
+                "Not every age in your household is known, so SNAP's "
+                "work-requirement time limit may apply: "
+                f"{_TIME_LIMIT_RULE}. Telling us everyone's age would "
+                "settle it."
+            )
+        )
+    return Caveat(
+        text=(
+            "SNAP has a work-requirement time limit: "
+            f"{_TIME_LIMIT_RULE}. Your state SNAP office can tell you "
+            "whether anyone in your household meets that requirement."
+        )
+    )
+
+
 def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
-    """Screen against `year`'s tables.
+    """Screen against `year`'s tables, with the time-limit caveat.
+
+    The caveat rides on whatever the income tests decided and never
+    changes their status (issue #3).
+    """
+    determination = _screen(profile, year)
+    caveat = time_limit_caveat(profile)
+    if caveat is None:
+        return determination
+    return determination.model_copy(update={"caveat": caveat})
+
+
+def _screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
+    """The income tests alone.
 
     `year` is required: the runner resolves it from the as-of date and
     never calls this for a date no validity window covers, so there is
