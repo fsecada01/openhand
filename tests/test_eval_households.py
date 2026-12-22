@@ -33,3 +33,14 @@ def test_household(case):
 
     for program in case.get("absent", []):
         assert program not in results, f"{program} should be absent"
+
+    # E0-T3: SNAP says so about the work-requirement time limit on a
+    # separate caveat, and the status above must not move to carry it.
+    if "snap_caveat" in case:
+        snap = results["snap"]
+        assert "caveat" in snap.model_fields, "no caveat on SNAP"
+        expected = case["snap_caveat"]
+        assert (snap.caveat is not None) is expected, (
+            f"snap caveat: expected {'one' if expected else 'none'}, "
+            f"got {snap.caveat}"
+        )

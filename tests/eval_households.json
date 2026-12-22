@@ -1,5 +1,5 @@
 {
-  "_comment": "Hand-verified eval suite. Every engine change must keep these passing. Each case pins an 'as_of' date (ISO) selecting the threshold tables in force; most cases are pinned to FY2026 dates. Keys under 'expected' map program id -> status; a program id under 'absent' must not appear in the results.",
+  "_comment": "Hand-verified eval suite. Every engine change must keep these passing. Each case pins an 'as_of' date (ISO) selecting the threshold tables in force; most cases are pinned to FY2026 dates. Keys under 'expected' map program id -> status; a program id under 'absent' must not appear in the results. 'snap_caveat', a top-level boolean, says whether the SNAP determination must carry the E0-T3 work-requirement time-limit caveat.",
   "cases": [
     {
       "name": "tx_single_parent_two_kids",
@@ -305,6 +305,107 @@
         "medicaid_adult": "likely_ineligible",
         "eitc": "likely_ineligible"
       }
+    },
+    {
+      "name": "oh_childless_adult_gets_the_time_limit_caveat",
+      "note": "E0-T3. Childless adult, age stated, no disability or pregnancy: three months in 36 under the 2025 work-requirement rules. SNAP FY2027 for 1: gross 1000 is under 1729, net = 1000 - 217 - 0.2 x 1000 = 583 against 1330, so likely_eligible and the caveat rides along without downgrading it.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_ages": [30], "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": true
+    },
+    {
+      "name": "oh_adult_with_a_child_under_14_gets_no_caveat",
+      "note": "A child under 14 is the exemption the 2025 act narrowed to. SNAP FY2027 for 2: gross 1200 under 2345, net = 1200 - 217 - 0.2 x 1200 = 743 against 1804.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 2,
+        "monthly_gross_income": 1200, "monthly_earned_income": 1200,
+        "num_children": 1, "child_ages": [7], "adult_ages": [32],
+        "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": false
+    },
+    {
+      "name": "oh_adult_with_a_14_year_old_still_gets_the_caveat",
+      "note": "The exemption is a child under 14, so a 14-year-old no longer suppresses it. Same SNAP figures as the case above: net 743 against 1804.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 2,
+        "monthly_gross_income": 1200, "monthly_earned_income": 1200,
+        "num_children": 1, "child_ages": [14], "adult_ages": [35],
+        "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": true
+    },
+    {
+      "name": "oh_working_adult_with_a_disability_gets_no_caveat",
+      "note": "Disability takes a person out of the work requirement. Same SNAP figures as the childless adult above: net 583 against 1330.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_ages": [30], "has_disability": true,
+        "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": false
+    },
+    {
+      "name": "oh_pregnant_adult_gets_no_caveat",
+      "note": "Pregnancy is an exemption from the work requirement. Same SNAP figures as the childless adult above.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_ages": [28], "is_pregnant": true,
+        "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": false
+    },
+    {
+      "name": "oh_veteran_adult_keeps_the_caveat",
+      "note": "The 2025 act removed the veteran exemption effective 2025-07-04, so veteran status must not switch the caveat off. Same SNAP figures as the childless adult above.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_ages": [30], "is_veteran": true,
+        "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": true
+    },
+    {
+      "name": "oh_adult_of_unknown_age_gets_the_may_apply_caveat",
+      "note": "No age was stated, so the screener cannot tell whether the limit applies — it says it may rather than going silent. Same SNAP figures as the childless adult above.",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": true
+    },
+    {
+      "name": "fl_adult_67_is_outside_the_time_limit_age_range",
+      "note": "The limit runs to 64. An older adult is past it, so nothing to warn about. SNAP FY2027 for 1: gross 1200 under 1729, net = 1200 - 217 = 983 against 1330 (earned income stated as 0).",
+      "as_of": "2027-02-01",
+      "profile": {
+        "state": "FL", "household_size": 1,
+        "monthly_gross_income": 1200, "monthly_earned_income": 0,
+        "adult_ages": [67], "has_elderly_or_disabled": false
+      },
+      "expected": {"snap": "likely_eligible"},
+      "snap_caveat": false
     }
   ]
 }
