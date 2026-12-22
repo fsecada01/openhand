@@ -156,3 +156,61 @@ def test_the_caveat_field_is_optional_on_every_determination():
 
     assert "caveat" in Determination.model_fields
     assert Determination.model_fields["caveat"].default is None
+
+
+# --- the flag and partial ages never buy silence --------------------------
+
+
+def test_the_elderly_flag_with_no_ages_still_hedges():
+    """The flag is a member-level fact: with no age stated it cannot
+    rule out a childless 18-64 co-resident, so the caveat stays —
+    hedged, not silent."""
+    caveat = caveat_for(has_elderly_or_disabled=True)
+    assert caveat is not None
+    assert "may" in caveat.text.lower()
+
+
+def test_the_elderly_flag_with_partial_ages_still_hedges():
+    # One 75-year-old is stated but the household holds three people:
+    # the flag cannot rule out an unstated 18-64 adult either.
+    caveat = caveat_for(
+        has_elderly_or_disabled=True, adult_ages=[75], household_size=3
+    )
+    assert caveat is not None
+    assert "may" in caveat.text.lower()
+
+
+def test_an_18_year_old_in_child_ages_is_an_adult_for_the_limit():
+    # Two exempt 70+ adults plus an 18-year-old child: the 18-year-old
+    # is a childless adult the limit binds, so the age counts wherever
+    # it arrived and the caveat must not go silent.
+    caveat = caveat_for(
+        has_elderly_or_disabled=True,
+        adult_ages=[75, 70],
+        num_children=1,
+        child_ages=[18],
+        household_size=3,
+    )
+    assert caveat is not None
+
+
+# --- on the determination -------------------------------------------------
+
+
+def test_no_caveat_stacks_on_the_uncovered_states_disclaimer():
+    # AK's determination already says the screener doesn't cover its
+    # tables; the work-requirement caveat must not stack on top.
+    d = determination_for(state="AK", adult_age=30)
+    assert d.status == Status.undetermined
+    assert d.caveat is None
+
+
+def test_the_explain_prompt_carries_the_caveat():
+    """The plain-language pass sees `caveat` in the determination
+    payload, but its prompt forbids going beyond the reasons — which
+    carry the caveat nowhere — so the prompt needs an explicit rule
+    keeping the warning in the summary."""
+    from app.llm import explain
+
+    assert "`caveat`" in explain.SYSTEM
+    assert "never drop" in explain.SYSTEM.lower()

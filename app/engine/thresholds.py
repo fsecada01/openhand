@@ -229,6 +229,24 @@ SNAP_ASSET_LIMIT_ELDERLY_DISABLED = _SNAP.asset_limit_elderly_disabled
 # verified 2026-07-13.
 SNAP_ASSET_TEST_STATES = {"KS", "MS", "MO", "SD", "TN", "UT", "WY"}
 
+# SNAP work-requirement time limit (issue #3): an adult aged 18-64 who
+# lives with no child under 14, has no disability, and is not pregnant
+# is limited to 3 months of SNAP in any 36-month period unless they
+# meet a work requirement. The 2025 act, effective 2025-07-04, raised
+# the age limit to 64, narrowed the dependent-child exemption to under
+# 14, and removed the exemptions for homeless people, veterans, and
+# foster youth. Source: 7 CFR 273.24(b)(7),
+# https://www.ecfr.gov/current/title-7/section-273.24. No validity
+# window is loaded for this rule: it doesn't expire, and the earliest
+# SNAP window below (FY2026, from 2025-10-01) already starts after the
+# 2025-07-04 effective date, so every date the engine answers is
+# governed by the amended rule.
+SNAP_TIME_LIMIT_AGE_MIN = 18
+SNAP_TIME_LIMIT_AGE_MAX = 64
+SNAP_TIME_LIMIT_CHILD_AGE = 14
+SNAP_TIME_LIMIT_MONTHS = 3
+SNAP_TIME_LIMIT_PERIOD_MONTHS = 36
+
 
 def snap_limit(
     table: Mapping[int, int], each_additional: int, size: int

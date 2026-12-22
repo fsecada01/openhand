@@ -51,19 +51,20 @@ SOURCE_URL = t.SNAP_YEARS[t.SNAP_ACTIVE_YEAR].source_url
 # child under 14, and removed the exemptions for homeless people,
 # veterans, and foster youth. The income tests say nothing about it, so a
 # childless adult who passes them would be told "likely eligible" with no
-# mention of the three-month cap (issue #3).
+# mention of the three-month cap (issue #3). The figures live in
+# app.engine.thresholds, next to their citation.
 
-TIME_LIMIT_AGE_MIN = 18
-TIME_LIMIT_AGE_MAX = 64
-TIME_LIMIT_CHILD_AGE = 14
-TIME_LIMIT_MONTHS = 3
-TIME_LIMIT_PERIOD_MONTHS = 36
+# AK and HI have separate USDA tables that aren't loaded: their
+# determination disclaims the screener's coverage outright.
+_UNCOVERED_STATES = ("AK", "HI")
 
 _TIME_LIMIT_RULE = (
-    f"an adult aged {TIME_LIMIT_AGE_MIN}-{TIME_LIMIT_AGE_MAX} who lives "
-    f"with no child under {TIME_LIMIT_CHILD_AGE}, and who has no "
+    f"an adult aged {t.SNAP_TIME_LIMIT_AGE_MIN}"
+    f"-{t.SNAP_TIME_LIMIT_AGE_MAX} who lives "
+    f"with no child under {t.SNAP_TIME_LIMIT_CHILD_AGE}, and who has no "
     "disability and is not pregnant, is limited to "
-    f"{TIME_LIMIT_MONTHS} months of SNAP in any {TIME_LIMIT_PERIOD_MONTHS}"
+    f"{t.SNAP_TIME_LIMIT_MONTHS} months of SNAP in any "
+    f"{t.SNAP_TIME_LIMIT_PERIOD_MONTHS}"
     "-month period unless they meet a work requirement (a job, a work "
     "program, or another qualifying activity)"
 )
@@ -461,11 +462,14 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
     `HouseholdProfile.snap_elderly_or_disabled`, so a household that
     only mentioned SSDI does not get a caveat the flagged version of
     the same household does not). The elderly/disabled income-test flag
-    is a member-level fact and the limit binds per person, so it only
-    takes the household out when no stated adult age falls inside the
-    range: an exempt 70+ co-resident does not exempt a childless
-    30-year-old. The veteran and homeless exemptions were removed, so
-    neither `is_veteran` nor a homeless fact suppresses this.
+    is a member-level fact and the limit binds per person, so it never
+    takes the household out on its own: an exempt 70+ co-resident does
+    not exempt a childless 30-year-old, and the flag alone cannot rule
+    one out. Ages suppress this only when every implied adult's age is
+    stated and none falls inside the range the limit binds; an 18-year-old
+    recorded in `child_ages` counts as an adult there too. The veteran
+    and homeless exemptions were removed, so neither `is_veteran` nor a
+    homeless fact suppresses this.
 
     No age stated is not the same as no time limit: the person most
     likely to need the warning is the one whose age was never asked, so
@@ -475,30 +479,31 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
         return None
 
     adult_ages = _stated_adult_ages(profile)
-    if (
-        # The elderly/disabled flag is a member-level fact, and the
-        # limit binds per person: one exempt 70+ co-resident does not
-        # exempt the others. So the flag only takes the household out
-        # when no stated adult age falls inside the range the limit
-        # binds; a stated 18-64 adult still gets the caveat.
-        profile.has_elderly_or_disabled is True
-        and not any(
-            TIME_LIMIT_AGE_MIN <= age <= TIME_LIMIT_AGE_MAX
-            for age in adult_ages
-        )
+    if any(
+        age < t.SNAP_TIME_LIMIT_CHILD_AGE for age in profile.child_ages or []
     ):
-        return None
-    if any(age < TIME_LIMIT_CHILD_AGE for age in profile.child_ages or []):
         return None
 
-    if adult_ages and not any(
-        TIME_LIMIT_AGE_MIN <= age <= TIME_LIMIT_AGE_MAX for age in adult_ages
+    # An 18-year-old can be recorded in `child_ages` (which counts
+    # under-19s), but for the time limit they are an adult, so an age
+    # inside the range counts wherever it arrived.
+    stated_ages = [
+        *adult_ages,
+        *(
+            a
+            for a in profile.child_ages or []
+            if a >= t.SNAP_TIME_LIMIT_AGE_MIN
+        ),
+    ]
+    if stated_ages and not any(
+        t.SNAP_TIME_LIMIT_AGE_MIN <= age <= t.SNAP_TIME_LIMIT_AGE_MAX
+        for age in stated_ages
     ):
-        # Every stated adult is under the range or past it, so the limit
-        # binds none of them. But adult_ages may be partial (only the
-        # ages stated), so while more adults are implied than accounted
-        # for, an unstated adult could still be a childless 18-64 the
-        # limit binds: hedge rather than go silent.
+        # Every stated age is under the range or past it, so the limit
+        # binds none of them. But the ages may be partial (only the ones
+        # stated), so while more adults are implied than accounted for,
+        # an unstated adult could still be a childless 18-64 the limit
+        # binds: hedge rather than go silent.
         implied_adults = max(profile.household_size - profile.num_children, 0)
         if len(adult_ages) < implied_adults:
             return Caveat(
@@ -539,9 +544,13 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
     """Screen against `year`'s tables, with the time-limit caveat.
 
     The caveat rides on whatever the income tests decided and never
-    changes their status (issue #3).
+    changes their status (issue #3) — except in the states whose tables
+    the screener doesn't cover at all, where the determination is
+    already a disclaimer and a second caveat would only stack on it.
     """
     determination = _screen(profile, year)
+    if profile.state in _UNCOVERED_STATES:
+        return determination
     caveat = time_limit_caveat(profile)
     if caveat is None:
         return determination
@@ -555,7 +564,7 @@ def _screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
     never calls this for a date no validity window covers, so there is
     no implicit "current" table to fall back on here.
     """
-    if profile.state in ("AK", "HI"):
+    if profile.state in _UNCOVERED_STATES:
         return _screen_det(
             year,
             Status.undetermined,

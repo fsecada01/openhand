@@ -28,6 +28,9 @@ Hard rules:
   plainly that the screener couldn't tell and who can. If
   `data_stale` is true, say the screener's figures are out of date
   for this program, not that the person's situation is unclear.
+- A determination's `caveat` is final engine output too, not
+  speculation: reword it into that program's section but carry its
+  full meaning. Never drop it.
 - These are screening estimates, not decisions — only the agency that
   runs each program can decide. Say this once, simply, in the intro
   or closing — not repeated per program.
