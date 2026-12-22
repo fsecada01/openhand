@@ -475,12 +475,29 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
         TIME_LIMIT_AGE_MIN <= age <= TIME_LIMIT_AGE_MAX for age in adult_ages
     ):
         # Every stated adult is under the range or past it, so the limit
-        # binds nobody here.
+        # binds none of them. But adult_ages may be partial (only the
+        # ages stated), so while more adults are implied than accounted
+        # for, an unstated adult could still be a childless 18-64 the
+        # limit binds: hedge rather than go silent.
+        implied_adults = max(profile.household_size - profile.num_children, 0)
+        if len(adult_ages) < implied_adults:
+            return Caveat(
+                text=(
+                    "Not every age in your household is known, so SNAP's "
+                    "work-requirement time limit may apply: "
+                    f"{_TIME_LIMIT_RULE}. Telling us everyone's age would "
+                    "settle it."
+                )
+            )
         return None
 
-    # Children counted but their ages never given: the under-14
-    # exemption may well apply, so don't assert that it doesn't.
-    if not adult_ages or (profile.num_children and not profile.child_ages):
+    # Children counted but some of their ages never given (the list may
+    # be partial, "three kids, one is 5"): the under-14 exemption may
+    # well apply to the unstated ones, so don't assert that it doesn't.
+    unstated_children = profile.num_children - sum(
+        1 for age in profile.child_ages or [] if age < 19
+    )
+    if not adult_ages or unstated_children > 0:
         return Caveat(
             text=(
                 "Not every age in your household is known, so SNAP's "

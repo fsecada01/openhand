@@ -44,6 +44,9 @@
         <ul class="list-disc ml-5 text-sm space-y-0.5 mt-1">
           {% for reason in d.reasons %}<li>{{ reason }}</li>{% endfor %}
         </ul>
+        {% if d.caveat %}
+        <p class="text-sm mt-1" data-caveat>{{ d.caveat.text }}</p>
+        {% endif %}
         {% if d.estimated_benefit %}
         <p class="text-sm font-medium mt-1">
           Estimated benefit: {{ d.estimated_benefit }}
