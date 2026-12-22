@@ -433,9 +433,21 @@ def _screen_known(
 def _stated_adult_ages(profile: HouseholdProfile) -> list[int]:
     """Every adult age the household stated, however it arrived: the
     person asking (`adult_age`) and the list of everyone's (`adult_ages`,
-    from E0-T4). Either may be missing, and both may be partial."""
-    ages = [] if profile.adult_age is None else [profile.adult_age]
-    return ages + list(profile.adult_ages or [])
+    from E0-T4). Either may be missing, and both may be partial.
+
+    `adult_ages` includes the person asking, so when the asker's age
+    arrived in both fields it counts once: counting the same person
+    twice inflates the number of distinct adults whose ages are known
+    and can stop the partial-ages hedge below from firing for exactly
+    the households it exists for. One occurrence is dropped, not all —
+    two members may share the asker's age and both are distinct adults.
+    """
+    rest = list(profile.adult_ages or [])
+    if profile.adult_age is None:
+        return rest
+    if profile.adult_age in rest:
+        rest.remove(profile.adult_age)
+    return [profile.adult_age] + rest
 
 
 def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
@@ -444,33 +456,41 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
 
     The limit runs to 64 since the 2025 change, and a child under 14, a
     disability, or a pregnancy takes a person out of the work
-    requirement. A household SNAP already screens as elderly/disabled is
-    read the same way here: it is not the childless working-age adult
-    the caveat describes, and its exemption rests on the same ground
-    (SSDI counts as disability to SNAP in its own right, 7 CFR 271.2 —
-    see `HouseholdProfile.snap_elderly_or_disabled`, so a household
-    that only mentioned SSDI does not get a caveat the flagged version
-    of the same household does not). The veteran and homeless
-    exemptions were removed, so neither `is_veteran` nor a homeless fact
-    suppresses this.
+    requirement, so any of those facts suppresses this (SSDI counts as
+    disability to SNAP in its own right, 7 CFR 271.2 — see
+    `HouseholdProfile.snap_elderly_or_disabled`, so a household that
+    only mentioned SSDI does not get a caveat the flagged version of
+    the same household does not). The elderly/disabled income-test flag
+    is a member-level fact and the limit binds per person, so it only
+    takes the household out when no stated adult age falls inside the
+    range: an exempt 70+ co-resident does not exempt a childless
+    30-year-old. The veteran and homeless exemptions were removed, so
+    neither `is_veteran` nor a homeless fact suppresses this.
 
     No age stated is not the same as no time limit: the person most
     likely to need the warning is the one whose age was never asked, so
     that reads as a hedged caveat rather than silence.
     """
+    if profile.has_disability or profile.is_pregnant or profile.receives_ssdi:
+        return None
+
+    adult_ages = _stated_adult_ages(profile)
     if (
-        profile.has_disability
-        or profile.is_pregnant
-        # SNAP's own elderly/disabled rule, which resolves SSDI to True:
-        # someone in the household is exempt, so the limit does not bind
-        # the people it screens for.
-        or profile.snap_elderly_or_disabled is True
+        # The elderly/disabled flag is a member-level fact, and the
+        # limit binds per person: one exempt 70+ co-resident does not
+        # exempt the others. So the flag only takes the household out
+        # when no stated adult age falls inside the range the limit
+        # binds; a stated 18-64 adult still gets the caveat.
+        profile.has_elderly_or_disabled is True
+        and not any(
+            TIME_LIMIT_AGE_MIN <= age <= TIME_LIMIT_AGE_MAX
+            for age in adult_ages
+        )
     ):
         return None
     if any(age < TIME_LIMIT_CHILD_AGE for age in profile.child_ages or []):
         return None
 
-    adult_ages = _stated_adult_ages(profile)
     if adult_ages and not any(
         TIME_LIMIT_AGE_MIN <= age <= TIME_LIMIT_AGE_MAX for age in adult_ages
     ):
