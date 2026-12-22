@@ -34,6 +34,7 @@ def test_household(case):
     # `expected_caveats` maps a program to the exact "code:certainty"
     # list its determination must carry ([] means none).
     for program, wanted in case.get("expected_caveats", {}).items():
+        assert program in results, f"{program}: no determination to check"
         actual = [f"{c.code}:{c.certainty}" for c in results[program].caveats]
         assert actual == wanted, f"{program} caveats: {actual} != {wanted}"
 

@@ -16,6 +16,9 @@
         "medicaid_chip_children": "likely_eligible",
         "eitc": "likely_eligible"
       },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:may_apply"]
+      },
       "absent": ["medicare_disability", "medicaid_pregnant"]
     },
     {
@@ -30,6 +33,9 @@
         "snap": "likely_eligible",
         "medicaid_adult": "likely_eligible",
         "eitc": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:applies"]
       },
       "absent": ["medicare_disability"]
     },
@@ -91,6 +97,9 @@
         "medicaid_adult": "likely_eligible",
         "medicare_disability": "likely_ineligible",
         "eitc": "likely_ineligible"
+      },
+      "expected_caveats": {
+        "snap": []
       }
     },
     {
@@ -107,6 +116,9 @@
         "medicaid_adult": "likely_eligible",
         "medicare_disability": "likely_eligible",
         "eitc": "likely_ineligible"
+      },
+      "expected_caveats": {
+        "snap": []
       }
     },
     {
@@ -136,6 +148,9 @@
       "expected": {
         "snap": "likely_eligible",
         "medicare_disability": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": []
       }
     },
     {
@@ -162,6 +177,9 @@
       "expected": {
         "snap": "likely_eligible",
         "medicaid_adult": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:applies"]
       }
     },
     {
@@ -193,6 +211,9 @@
         "medicaid_chip_children": "likely_eligible",
         "eitc": "likely_eligible"
       },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:may_apply"]
+      },
       "absent": ["medicare_disability", "medicaid_pregnant"]
     },
     {
@@ -210,6 +231,9 @@
         "medicaid_adult": "likely_eligible",
         "medicaid_chip_children": "likely_eligible",
         "eitc": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:may_apply"]
       },
       "absent": ["medicare_disability", "medicaid_pregnant"]
     },
@@ -287,6 +311,9 @@
         "snap": "likely_eligible",
         "medicaid_adult": "likely_eligible",
         "eitc": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:applies"]
       }
     },
     {
@@ -449,6 +476,55 @@
       },
       "expected_caveats": {
         "snap": ["snap_time_limit:may_apply"]
+      }
+    },
+    {
+      "name": "oh_elderly_flag_only_time_limit_may_apply",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 1: gross limit 1696, net limit 1305, standard deduction 209. Gross 1000 is under 1696; net = 1000 - 20% of 1000 (200) - 209 = 591, under 1305, so likely eligible. A 62-year-old is still subject to the time limit (ages 18-64), but the elderly-or-disabled flag does not say whether it is a disability that would except them, so the caveat says it may apply.",
+      "profile": {
+        "state": "OH", "household_size": 1,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_age": 62, "has_elderly_or_disabled": true
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:may_apply"]
+      }
+    },
+    {
+      "name": "oh_older_adult_with_an_18_year_old_time_limit_applies",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 2: gross limit 2292, net limit 1763, standard deduction 209. Gross 1500 is under 2292; net = 1500 - 300 - 209 = 991, under 1763, so likely eligible. The adult is 70, past the limit, but the one child is 18: not under 14 and in the 18-64 range, so the household still has someone subject and the firm caveat applies.",
+      "profile": {
+        "state": "OH", "household_size": 2,
+        "monthly_gross_income": 1500, "monthly_earned_income": 1500,
+        "num_children": 1, "child_ages": [18],
+        "adult_age": 70
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": ["snap_time_limit:applies"]
+      }
+    },
+    {
+      "name": "oh_two_65_plus_adults_ages_in_both_fields_no_time_limit",
+      "as_of": "2026-06-01",
+      "note": "FY2026 SNAP, household of 2: gross limit 2292, net limit 1763, standard deduction 209. Gross 1000 is under 2292; net = 1000 - 200 - 209 = 591, under 1763, so likely eligible. Both adults are 65 or older (the person asking is 68 in adult_age, the other adult is 70 in adult_ages), so nobody is subject to the time limit and there is no caveat.",
+      "profile": {
+        "state": "OH", "household_size": 2,
+        "monthly_gross_income": 1000, "monthly_earned_income": 1000,
+        "adult_ages": [70], "adult_age": 68
+      },
+      "expected": {
+        "snap": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": []
       }
     }
   ]

@@ -79,6 +79,39 @@ def test_one_known_working_age_adult_is_enough_for_the_firm_caveat():
     assert _certainty(profile) == "applies"
 
 
+@pytest.mark.parametrize(
+    ("adult_ages", "adult_age", "household_size"),
+    [
+        ([70], 68, 2),  # asker's age filed in both fields
+        ([90], 70, 2),  # the asker's age is only in adult_age
+        ([], 70, 1),  # an empty list must not hide the stated age
+    ],
+)
+def test_an_age_stated_in_either_field_counts_toward_all_65_plus(
+    adult_ages, adult_age, household_size
+):
+    profile = _profile(
+        household_size=household_size,
+        adult_ages=adult_ages,
+        adult_age=adult_age,
+    )
+    assert _certainty(profile) is None
+
+
+def test_the_same_age_in_both_fields_is_one_adult_not_two():
+    # 34 is the asker in adult_age and again in adult_ages: with a
+    # household of 2, the other adult's age is still unknown.
+    profile = _profile(household_size=2, adult_ages=[34], adult_age=34)
+    assert _certainty(profile) == "applies"
+    profile = _profile(household_size=3, adult_ages=[70], adult_age=70)
+    assert _certainty(profile) == "may_apply"
+
+
+def test_a_working_age_adult_in_either_field_gives_the_firm_caveat():
+    profile = _profile(household_size=2, adult_ages=[70, 71], adult_age=30)
+    assert _certainty(profile) == "applies"
+
+
 # --- dependent children ----------------------------------------------
 
 
@@ -111,6 +144,24 @@ def test_a_household_of_only_children_has_no_caveat():
 def test_partly_known_children_cannot_rule_out_one_under_14():
     # three children, only a 15-year-old's age stated
     profile = _profile(household_size=4, num_children=3, child_ages=[15])
+    assert _certainty(profile) == "may_apply"
+
+
+@pytest.mark.parametrize(
+    ("household_size", "num_children", "child_ages"),
+    [
+        (3, 2, [16, 21]),  # a 21 is not one of the two minors
+        (2, 1, [20]),  # the one minor's age is still unstated
+    ],
+)
+def test_an_age_of_19_or_more_does_not_settle_the_children(
+    household_size, num_children, child_ages
+):
+    profile = _profile(
+        household_size=household_size,
+        num_children=num_children,
+        child_ages=child_ages,
+    )
     assert _certainty(profile) == "may_apply"
 
 
@@ -238,7 +289,9 @@ def test_caveats_travel_in_the_api_payload():
 
 
 def test_the_explanation_prompt_keeps_caveats_in():
-    assert "caveat" in explain.SYSTEM.lower()
+    prompt = " ".join(explain.SYSTEM.lower().split())
+    assert "never drop, soften, or contradict a caveat" in prompt
+    assert "keep its certainty" in prompt
 
 
 def test_a_caveat_rejects_an_unknown_certainty():

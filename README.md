@@ -90,9 +90,12 @@ A SNAP result also carries a **work-rule caveat** when it applies: adults
 3 months in 3 years unless they work or train about 20 hours a week or
 fit an exception (P.L. 119-21; [USDA memo](https://www.fns.usda.gov/snap/obbb-abawd-exemptions-implementation)).
 The caveat never changes the status. It says "may apply" when ages are
-missing, and a disability, pregnancy or child under 14 removes it. Not
-modeled: caring for an incapacitated person, student status, hours
-worked, and state exemptions or area waivers.
+missing, or when the household says someone is elderly or disabled
+without saying it is a disability. A disability, SSDI, pregnancy or a
+child under 14 removes it for the whole household, even if another adult
+there is not excepted. Not modeled: caring for an incapacitated person,
+student status, ALS or ESRD, hours worked, and state exemptions or area
+waivers.
 
 ## 🚀 Quickstart
 

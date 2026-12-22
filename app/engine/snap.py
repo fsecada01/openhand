@@ -28,6 +28,7 @@ from typing import NamedTuple
 
 from app.engine import thresholds as t
 from app.schemas import (
+    CHILD_AGE_LIMIT,
     Caveat,
     Determination,
     HouseholdProfile,
@@ -538,14 +539,19 @@ _VETERAN_NOTE = " Being a veteran no longer counts as an exception by itself."
 
 
 def _known_adult_ages(profile: HouseholdProfile) -> list[int]:
-    """The ages stated for the household's adults.
+    """The ages stated for the household's adults, from both fields.
 
     `adult_ages` lists them (the person asking included); the older
-    single `adult_age` stands in when no list was given.
+    single `adult_age` is the person asking. Both come from the same
+    intake and are filled independently, so an age in only one of them
+    still counts. An `adult_age` already in the list is the same person,
+    not a second adult; one that differs is kept as another adult, which
+    can only fill in a missing age, never hide a working-age one.
     """
-    if profile.adult_ages is not None:
-        return list(profile.adult_ages)
-    return [] if profile.adult_age is None else [profile.adult_age]
+    ages = list(profile.adult_ages or [])
+    if profile.adult_age is not None and profile.adult_age not in ages:
+        ages.append(profile.adult_age)
+    return ages
 
 
 def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
@@ -560,8 +566,11 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
     The `has_elderly_or_disabled` flag alone is not an exception (a
     60 to 64 year old is still subject), so it only softens the
     wording. Not modeled: caring for an incapacitated person, student
-    status, the Native American exception, hours worked, and state
-    exemptions and area waivers.
+    status, the Native American exception, hours worked, ALS or ESRD
+    (`has_als_or_esrd` is not read here), and state exemptions and area
+    waivers. The text states the rule in force since 2025-07-04; it is
+    not dated, because the SNAP year tables it rides on do not carry
+    the date.
     """
     if profile.is_pregnant or profile.has_disability or profile.receives_ssdi:
         return None
@@ -574,17 +583,16 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
     working_age_known = any(
         TIME_LIMIT_MIN_AGE <= age <= TIME_LIMIT_MAX_AGE
         for age in [*stated_adults, *child_ages]
-    ) or (
-        profile.adult_age is not None
-        and TIME_LIMIT_MIN_AGE <= profile.adult_age <= TIME_LIMIT_MAX_AGE
     )
     # No floor at 1: when every member is a child there is no adult,
     # stated or not, so no unknown adult age can keep the caveat open.
     adults = max(profile.household_size - profile.num_children, 0)
     some_adult_age_unknown = adults > len(stated_adults)
-    children_settled = profile.num_children == 0 or (
-        profile.child_ages is not None
-        and len(profile.child_ages) >= profile.num_children
+    # `num_children` counts minors only; an age of 19 or more filed in
+    # `child_ages` is not one of them and settles nothing about them.
+    minors_stated = sum(1 for age in child_ages if age < CHILD_AGE_LIMIT)
+    children_settled = (
+        profile.num_children == 0 or minors_stated >= profile.num_children
     )
     # Children whose ages are not all stated cannot rule out one in the
     # 18-64 range, so silence is reserved for a fully settled household.
@@ -599,14 +607,14 @@ def time_limit_caveat(profile: HouseholdProfile) -> Caveat | None:
         and children_settled
         and profile.has_elderly_or_disabled is not True
     )
-    text = _TIME_LIMIT_APPLIES if firm else _TIME_LIMIT_MAY_APPLY
+    certainty, text = (
+        ("applies", _TIME_LIMIT_APPLIES)
+        if firm
+        else ("may_apply", _TIME_LIMIT_MAY_APPLY)
+    )
     if profile.is_veteran:
         text += _VETERAN_NOTE
-    return Caveat(
-        code=TIME_LIMIT_CODE,
-        certainty="applies" if firm else "may_apply",
-        text=text,
-    )
+    return Caveat(code=TIME_LIMIT_CODE, certainty=certainty, text=text)
 
 
 def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
@@ -623,5 +631,5 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
     if det.status in (Status.likely_eligible, Status.possibly_eligible):
         caveat = time_limit_caveat(profile)
         if caveat is not None:
-            det.caveats.append(caveat)
+            return det.model_copy(update={"caveats": [*det.caveats, caveat]})
     return det
