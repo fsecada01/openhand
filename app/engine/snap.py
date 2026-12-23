@@ -545,8 +545,11 @@ def _known_adult_ages(profile: HouseholdProfile) -> list[int]:
     single `adult_age` is the person asking. Both come from the same
     intake and are filled independently, so an age in only one of them
     still counts. An `adult_age` already in the list is the same person,
-    not a second adult; one that differs is kept as another adult, which
-    can only fill in a missing age, never hide a working-age one.
+    not a second adult; one that differs is kept as another adult. That
+    fills in a missing age, but when the two are really the same person
+    it hides an adult whose age is unknown, so the carried profile is
+    reconciled between rounds (`HouseholdProfile.updated_with`) and a
+    differing pair here means the person gave both.
     """
     ages = list(profile.adult_ages or [])
     if profile.adult_age is not None and profile.adult_age not in ages:

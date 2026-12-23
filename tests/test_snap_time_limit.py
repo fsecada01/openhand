@@ -297,3 +297,18 @@ def test_the_explanation_prompt_keeps_caveats_in():
 def test_a_caveat_rejects_an_unknown_certainty():
     with pytest.raises(ValueError):
         Caveat(code="x", certainty="sure", text="t")  # type: ignore[arg-type]
+
+
+# --- a correction in a later round -----------------------------------
+
+
+def test_a_later_round_that_corrects_the_ages_drops_the_stale_caveat():
+    # round 1 "I'm 34"; round 2 "we're 70 and 72": nobody is 18 to 64
+    from app.schemas import IntakeFacts
+
+    carried = _profile(household_size=1, adult_age=34)
+    assert _certainty(carried) == "applies"
+    merged = carried.updated_with(
+        IntakeFacts(adult_ages=[70, 72], household_size=2)
+    )
+    assert _certainty(merged) is None

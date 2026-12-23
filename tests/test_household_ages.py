@@ -610,3 +610,78 @@ def test_children_check_without_carried_ages_lists_none():
     carried = _profile(num_children=3)
     result = _check(carried, num_children=0)
     assert result["kept_ages"] == []
+
+
+# --- the person asking vs the adults list across rounds --------------
+#
+# `adult_age` is the person asking and `adult_ages` lists the adults,
+# the person asking included. A later round that restates only one of
+# them must not leave the other holding a superseded age.
+
+
+def _asker(**overrides) -> HouseholdProfile:
+    base: dict[str, Any] = dict(
+        state="OH", household_size=1, monthly_gross_income=1_000
+    )
+    base.update(overrides)
+    return HouseholdProfile(**base)
+
+
+def test_a_restated_list_that_covers_every_adult_drops_a_stale_asker():
+    carried = _asker(household_size=1, adult_age=34)
+    merged = carried.updated_with(
+        IntakeFacts(adult_ages=[70, 72], household_size=2)
+    )
+    assert merged.adult_ages == [70, 72]
+    assert merged.adult_age is None
+
+
+def test_a_one_adult_household_restated_by_list_drops_the_old_asker():
+    merged = _asker(adult_age=34).updated_with(IntakeFacts(adult_ages=[70]))
+    assert merged.adult_age is None
+
+
+def test_a_restated_list_with_room_left_keeps_the_asker():
+    # two adults, only the husband's age given this round: the 66 may
+    # still be the person asking
+    carried = _asker(household_size=2, adult_age=66)
+    merged = carried.updated_with(IntakeFacts(adult_ages=[70]))
+    assert merged.adult_age == 66
+    assert merged.adult_ages == [70]
+
+
+def test_a_restated_list_that_includes_the_asker_keeps_it():
+    carried = _asker(household_size=2, adult_age=34)
+    merged = carried.updated_with(IntakeFacts(adult_ages=[34, 70]))
+    assert merged.adult_age == 34
+
+
+def test_a_restated_asker_replaces_the_old_age_in_the_list():
+    carried = _asker(household_size=2, adult_age=34, adult_ages=[34, 70])
+    merged = carried.updated_with(IntakeFacts(adult_age=40))
+    assert merged.adult_age == 40
+    assert merged.adult_ages == [40, 70]
+
+
+def test_a_restated_asker_replaces_the_only_adult_in_the_list():
+    carried = _asker(household_size=1, adult_ages=[34])
+    merged = carried.updated_with(IntakeFacts(adult_age=70))
+    assert merged.adult_ages == [70]
+    assert merged.adult_age == 70
+
+
+def test_a_restated_asker_leaves_a_list_it_cannot_place_alone():
+    # two adults, the list names someone else: no way to tell which
+    # entry is the asker, so nothing is rewritten
+    carried = _asker(household_size=2, adult_ages=[34, 70])
+    merged = carried.updated_with(IntakeFacts(adult_age=40))
+    assert merged.adult_ages == [34, 70]
+    assert merged.adult_age == 40
+
+
+def test_restating_both_or_neither_leaves_the_ages_as_stated():
+    carried = _asker(household_size=2, adult_age=34, adult_ages=[34, 70])
+    both = carried.updated_with(IntakeFacts(adult_age=41, adult_ages=[41, 72]))
+    assert (both.adult_age, both.adult_ages) == (41, [41, 72])
+    neither = carried.updated_with(IntakeFacts(monthly_gross_income=500))
+    assert (neither.adult_age, neither.adult_ages) == (34, [34, 70])

@@ -355,7 +355,48 @@ class HouseholdProfile(BaseModel):
         self._sanitize_age_lists(updates)
         self._keep_totals_holding_receipts(updates)
         self._drop_carried_ages_contradicting_count(updates)
-        return HouseholdProfile(**{**self.model_dump(), **updates})
+        merged = HouseholdProfile(**{**self.model_dump(), **updates})
+        return merged._with_adult_ages_reconciled(self, updates)
+
+    def _with_adult_ages_reconciled(
+        self, carried: "HouseholdProfile", updates: dict
+    ) -> "HouseholdProfile":
+        """This merged profile, with the person asking and the adults
+        list agreeing after a round that restated only one of them.
+
+        `adult_age` is the person asking and `adult_ages` lists the
+        adults, that person included, but a round overlays each field
+        only when it states it, so the other one can keep a superseded
+        age ("I'm 34", then "we're 70 and 72" leaves a 34 beside
+        [70, 72], and a 34-year-old nobody asked about).
+
+        - A restated list that covers every adult (as many ages as
+          adults) and no longer holds the carried `adult_age`: that age
+          is superseded, so it is dropped. With room left in the list
+          the carried age may still be the person asking ("my husband
+          is 70"), so it stays.
+        - A restated `adult_age` alone: the carried list entry that held
+          the old age takes the new one; a one-adult list is replaced.
+          A list that cannot be placed is left alone, since there is no
+          telling which adult is the person asking.
+        """
+        adults = max(self.household_size - self.num_children, 0)
+        asker = self.adult_age
+        ages = list(self.adult_ages) if self.adult_ages else None
+        restated_list = "adult_ages" in updates
+        restated_asker = "adult_age" in updates
+        if restated_list and not restated_asker and asker is not None:
+            if ages and asker not in ages and len(ages) >= adults:
+                asker = None
+        elif restated_asker and not restated_list and ages:
+            old = carried.adult_age
+            if old is not None and old in ages:
+                ages[ages.index(old)] = asker
+            elif old is None and adults == 1 and len(ages) == 1:
+                ages = [asker]
+        if asker == self.adult_age and ages == (self.adult_ages or None):
+            return self
+        return self.model_copy(update={"adult_age": asker, "adult_ages": ages})
 
     def restates_children_as_adults(self, facts: "IntakeFacts") -> bool:
         """Whether this round lists ages of 19 and over where the
