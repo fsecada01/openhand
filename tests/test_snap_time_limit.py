@@ -312,3 +312,13 @@ def test_a_later_round_that_corrects_the_ages_drops_the_stale_caveat():
         IntakeFacts(adult_ages=[70, 72], household_size=2)
     )
     assert _certainty(merged) is None
+
+
+def test_adding_a_person_without_a_household_size_keeps_the_caveat():
+    # a 40-year-old, then "my mother (80) lives with me": the household
+    # still has someone aged 18 to 64
+    from app.schemas import IntakeFacts
+
+    carried = _profile(household_size=1, adult_age=40, adult_ages=[40])
+    merged = carried.updated_with(IntakeFacts(adult_ages=[80]))
+    assert _certainty(merged) == "applies"

@@ -370,11 +370,16 @@ class HouseholdProfile(BaseModel):
         age ("I'm 34", then "we're 70 and 72" leaves a 34 beside
         [70, 72], and a 34-year-old nobody asked about).
 
-        - A restated list that covers every adult (as many ages as
-          adults) and no longer holds the carried `adult_age`: that age
-          is superseded, so it is dropped. With room left in the list
-          the carried age may still be the person asking ("my husband
-          is 70"), so it stays.
+        - A restated list, with the household size restated in the same
+          round, that covers every adult (as many ages as adults) and no
+          longer holds the carried `adult_age`: that age is superseded.
+          In a one-adult household the list's single age is the person
+          asking; with several adults there is no telling which entry is
+          them, so `adult_age` is cleared. Without the size in the round
+          the list says nothing about who else lives there ("my mother
+          is 80" adds an adult as readily as "I'm actually 80" corrects
+          one), so the carried `adult_age` stays; so it does when the
+          list has room left.
         - A restated `adult_age` alone: the carried list entry that held
           the old age takes the new one; a one-adult list is replaced.
           A list that cannot be placed is left alone, since there is no
@@ -385,9 +390,15 @@ class HouseholdProfile(BaseModel):
         ages = list(self.adult_ages) if self.adult_ages else None
         restated_list = "adult_ages" in updates
         restated_asker = "adult_age" in updates
+        restated_size = "household_size" in updates
         if restated_list and not restated_asker and asker is not None:
-            if ages and asker not in ages and len(ages) >= adults:
-                asker = None
+            if (
+                restated_size
+                and ages
+                and asker not in ages
+                and len(ages) >= adults
+            ):
+                asker = ages[0] if adults == 1 and len(ages) == 1 else None
         elif restated_asker and not restated_list and ages:
             old = carried.adult_age
             if old is not None and old in ages:
@@ -396,7 +407,9 @@ class HouseholdProfile(BaseModel):
                 ages = [asker]
         if asker == self.adult_age and ages == (self.adult_ages or None):
             return self
-        return self.model_copy(update={"adult_age": asker, "adult_ages": ages})
+        return HouseholdProfile(
+            **{**self.model_dump(), "adult_age": asker, "adult_ages": ages}
+        )
 
     def restates_children_as_adults(self, facts: "IntakeFacts") -> bool:
         """Whether this round lists ages of 19 and over where the

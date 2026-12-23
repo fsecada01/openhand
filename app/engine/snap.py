@@ -548,8 +548,9 @@ def _known_adult_ages(profile: HouseholdProfile) -> list[int]:
     not a second adult; one that differs is kept as another adult. That
     fills in a missing age, but when the two are really the same person
     it hides an adult whose age is unknown, so the carried profile is
-    reconciled between rounds (`HouseholdProfile.updated_with`) and a
-    differing pair here means the person gave both.
+    reconciled between rounds (`HouseholdProfile.updated_with`). A
+    profile that arrived another way (the API, the carried JSON) is read
+    as given, a differing pair counting as two adults.
     """
     ages = list(profile.adult_ages or [])
     if profile.adult_age is not None and profile.adult_age not in ages:
