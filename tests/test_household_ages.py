@@ -722,3 +722,44 @@ def test_restating_both_or_neither_leaves_the_ages_as_stated():
     assert (both.adult_age, both.adult_ages) == (41, [41, 72])
     neither = carried.updated_with(IntakeFacts(monthly_gross_income=500))
     assert (neither.adult_age, neither.adult_ages) == (34, [34, 70])
+
+
+def test_a_shrinking_household_size_alone_keeps_the_asker_and_drops_the_rest():
+    # "we're two" (40 and 38), then "it's just me": the 38 is gone, and
+    # nothing says it was not the 40
+    carried = _asker(household_size=2, adult_age=40, adult_ages=[40, 38])
+    merged = carried.updated_with(IntakeFacts(household_size=1))
+    assert merged.household_size == 1
+    assert merged.adult_age == 40
+    assert merged.adult_ages == [40]
+
+
+def test_a_shrinking_size_clears_a_list_it_cannot_cut_down():
+    carried = _asker(household_size=3, adult_age=40, adult_ages=[40, 38, 36])
+    merged = carried.updated_with(IntakeFacts(household_size=2))
+    assert merged.adult_age == 40
+    assert merged.adult_ages is None
+
+
+def test_a_size_that_still_holds_every_age_leaves_the_list_alone():
+    carried = _asker(household_size=3, adult_age=40, adult_ages=[40, 38])
+    merged = carried.updated_with(IntakeFacts(household_size=3))
+    assert merged.adult_ages == [40, 38]
+
+
+def test_an_impossible_asker_age_is_dropped_not_raised():
+    # the router swallows an overlay failure and keeps the carried
+    # profile, which would throw away the income the round also stated
+    carried = _asker(adult_age=40, monthly_gross_income=2_000)
+    merged = carried.updated_with(
+        IntakeFacts(adult_age=131, monthly_gross_income=1_500)
+    )
+    assert merged.adult_age == 40
+    assert merged.monthly_gross_income == 1_500
+
+
+def test_to_profile_drops_an_impossible_asker_age():
+    extraction = IntakeExtraction(
+        state="OH", household_size=1, monthly_gross_income=900, adult_age=131
+    )
+    assert extraction.to_profile().adult_age is None
