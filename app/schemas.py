@@ -6,7 +6,7 @@ model can report what it could NOT find instead of guessing.
 """
 
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -355,7 +355,68 @@ class HouseholdProfile(BaseModel):
         self._sanitize_age_lists(updates)
         self._keep_totals_holding_receipts(updates)
         self._drop_carried_ages_contradicting_count(updates)
-        return HouseholdProfile(**{**self.model_dump(), **updates})
+        merged = HouseholdProfile(**{**self.model_dump(), **updates})
+        return merged._with_adult_ages_reconciled(self, updates)
+
+    def _with_adult_ages_reconciled(
+        self, carried: "HouseholdProfile", updates: dict
+    ) -> "HouseholdProfile":
+        """This merged profile, with the person asking and the adults
+        list agreeing after a round that restated only one of them.
+
+        `adult_age` is the person asking and `adult_ages` lists the
+        adults, that person included, but a round overlays each field
+        only when it states it, so the other one can keep a superseded
+        age ("I'm 34", then "we're 70 and 72" leaves a 34 beside
+        [70, 72], and a 34-year-old nobody asked about).
+
+        - A restated list, with the household size restated in the same
+          round, that covers every adult (as many ages as adults) and no
+          longer holds the carried `adult_age`: that age is superseded.
+          In a one-adult household the list's single age is the person
+          asking; with several adults there is no telling which entry is
+          them, so `adult_age` is cleared. Without the size in the round
+          the list says nothing about who else lives there ("my mother
+          is 80" adds an adult as readily as "I'm actually 80" corrects
+          one), so the carried `adult_age` stays; so it does when the
+          list has room left.
+        - A restated `adult_age` alone: the carried list entry that held
+          the old age takes the new one; a one-adult list is replaced.
+          A list that cannot be placed is left alone, since there is no
+          telling which adult is the person asking.
+        - A restated size alone that leaves the carried list with more
+          ages than adults ("we're two" then "it's just me"): the list
+          cannot all be current. A one-adult household keeps the person
+          asking; otherwise the list is cleared (no age stated), since
+          there is no telling who left.
+        """
+        adults = max(self.household_size - self.num_children, 0)
+        asker = self.adult_age
+        ages = list(self.adult_ages) if self.adult_ages else None
+        restated_list = "adult_ages" in updates
+        restated_asker = "adult_age" in updates
+        restated_size = "household_size" in updates
+        if restated_list and not restated_asker and asker is not None:
+            if (
+                restated_size
+                and ages
+                and asker not in ages
+                and len(ages) >= adults
+            ):
+                asker = ages[0] if adults == 1 and len(ages) == 1 else None
+        elif restated_asker and not restated_list and ages:
+            old = carried.adult_age
+            if old is not None and old in ages:
+                ages[ages.index(old)] = asker
+            elif old is None and adults == 1 and len(ages) == 1:
+                ages = [asker]
+        if restated_size and not restated_list and ages and len(ages) > adults:
+            ages = [asker] if adults == 1 and asker in ages else None
+        if asker == self.adult_age and ages == (self.adult_ages or None):
+            return self
+        return HouseholdProfile(
+            **{**self.model_dump(), "adult_age": asker, "adult_ages": ages}
+        )
 
     def restates_children_as_adults(self, facts: "IntakeFacts") -> bool:
         """Whether this round lists ages of 19 and over where the
@@ -521,7 +582,13 @@ class HouseholdProfile(BaseModel):
         (see `_usable_ages`) and are dropped from `child_ages`. A list
         left with nothing usable means no age was stated this round, so
         the key is dropped and the carried list, and the count, survive.
+        The same goes for the single `adult_age`: out of range means no
+        age was stated, so the carried one survives.
         """
+        if "adult_age" in updates:
+            updates["adult_age"] = _usable_age(updates["adult_age"])
+            if updates["adult_age"] is None:
+                del updates["adult_age"]
         for field in ("child_ages", "adult_ages"):
             if field in updates:
                 usable = _usable_ages(
@@ -721,6 +788,11 @@ class SupplementalFacts(
     """
 
 
+def _usable_age(age: int | None) -> int | None:
+    """One age if the profile would accept it, else None (not stated)."""
+    return age if age is not None and 0 <= age <= 130 else None
+
+
 def _usable_ages(
     ages: list[int] | None, under: int | None = None
 ) -> list[int] | None:
@@ -791,7 +863,7 @@ class IntakeExtraction(IntakeFacts):
             filing_status=self.filing_status or FilingStatus.single,
             has_elderly_or_disabled=self.has_elderly_or_disabled,
             is_pregnant=bool(self.is_pregnant),
-            adult_age=self.adult_age,
+            adult_age=_usable_age(self.adult_age),
             annual_investment_income=self.annual_investment_income,
             receives_ssdi=bool(self.receives_ssdi),
             months_on_ssdi=self.months_on_ssdi,
@@ -807,6 +879,21 @@ class Status(StrEnum):
     undetermined = "undetermined"
 
 
+class Caveat(BaseModel):
+    """A fixed-text warning attached to a result, never a change to it.
+
+    The status stays whatever the program's rules produced; a caveat
+    says what that status does not cover. `certainty` is "applies" when
+    the stated facts settle that the caveat's rule reaches this
+    household, and "may_apply" when a missing fact leaves it open, so
+    the wording can say so instead of staying silent.
+    """
+
+    code: str
+    certainty: Literal["applies", "may_apply"]
+    text: str
+
+
 class Determination(BaseModel):
     """Auditable per-program result from the deterministic engine."""
 
@@ -819,6 +906,7 @@ class Determination(BaseModel):
     data_vintage: str
     source_url: str
     data_stale: bool = False
+    caveats: list[Caveat] = Field(default_factory=list)
 
 
 class ExplanationSection(BaseModel):

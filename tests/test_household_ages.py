@@ -610,3 +610,156 @@ def test_children_check_without_carried_ages_lists_none():
     carried = _profile(num_children=3)
     result = _check(carried, num_children=0)
     assert result["kept_ages"] == []
+
+
+# --- the person asking vs the adults list across rounds --------------
+#
+# `adult_age` is the person asking and `adult_ages` lists the adults,
+# the person asking included. A later round that restates only one of
+# them must not leave the other holding a superseded age.
+
+
+def _asker(**overrides) -> HouseholdProfile:
+    base: dict[str, Any] = dict(
+        state="OH", household_size=1, monthly_gross_income=1_000
+    )
+    base.update(overrides)
+    return HouseholdProfile(**base)
+
+
+def test_a_restated_list_that_covers_every_adult_drops_a_stale_asker():
+    carried = _asker(household_size=1, adult_age=34)
+    merged = carried.updated_with(
+        IntakeFacts(adult_ages=[70, 72], household_size=2)
+    )
+    assert merged.adult_ages == [70, 72]
+    assert merged.adult_age is None
+
+
+def test_a_one_adult_household_restated_with_its_size_takes_the_new_age():
+    # the round says the household is one person and gives one age: that
+    # age is the person asking, the carried 34 is superseded
+    merged = _asker(adult_age=34).updated_with(
+        IntakeFacts(adult_ages=[70], household_size=1)
+    )
+    assert merged.adult_age == 70
+    assert merged.adult_ages == [70]
+
+
+def test_a_list_without_a_household_size_cannot_say_who_it_replaces():
+    # "my mother (80) lives with me": the round never restates the
+    # household size, so the 40 may well still be the person asking
+    carried = _asker(household_size=1, adult_age=40, adult_ages=[40])
+    merged = carried.updated_with(IntakeFacts(adult_ages=[80]))
+    assert merged.adult_age == 40
+    assert merged.adult_ages == [80]
+
+
+def test_children_added_without_a_household_size_keep_the_asker():
+    carried = _asker(household_size=2, adult_age=40, adult_ages=[40, 38])
+    merged = carried.updated_with(
+        IntakeFacts(child_ages=[4, 9], adult_ages=[42])
+    )
+    assert merged.adult_age == 40
+
+
+def test_a_known_age_is_not_lost_when_someone_is_added():
+    # the asker's 66 keeps Medicare in the results after "my mother (80)
+    # lives with me" (Medicare reads only `adult_age`)
+    from datetime import date
+
+    from app.engine import evaluate
+
+    carried = _asker(
+        state="MO", household_size=1, monthly_earned_income=900, adult_age=66
+    )
+    merged = carried.updated_with(IntakeFacts(adult_ages=[80]))
+    programs = {d.program for d in evaluate(merged, as_of=date(2026, 6, 1))}
+    assert "medicare_disability" in programs
+
+
+def test_a_restated_list_with_room_left_keeps_the_asker():
+    # two adults, only the husband's age given this round: the 66 may
+    # still be the person asking
+    carried = _asker(household_size=2, adult_age=66)
+    merged = carried.updated_with(IntakeFacts(adult_ages=[70]))
+    assert merged.adult_age == 66
+    assert merged.adult_ages == [70]
+
+
+def test_a_restated_list_that_includes_the_asker_keeps_it():
+    carried = _asker(household_size=2, adult_age=34)
+    merged = carried.updated_with(IntakeFacts(adult_ages=[34, 70]))
+    assert merged.adult_age == 34
+
+
+def test_a_restated_asker_replaces_the_old_age_in_the_list():
+    carried = _asker(household_size=2, adult_age=34, adult_ages=[34, 70])
+    merged = carried.updated_with(IntakeFacts(adult_age=40))
+    assert merged.adult_age == 40
+    assert merged.adult_ages == [40, 70]
+
+
+def test_a_restated_asker_replaces_the_only_adult_in_the_list():
+    carried = _asker(household_size=1, adult_ages=[34])
+    merged = carried.updated_with(IntakeFacts(adult_age=70))
+    assert merged.adult_ages == [70]
+    assert merged.adult_age == 70
+
+
+def test_a_restated_asker_leaves_a_list_it_cannot_place_alone():
+    # two adults, the list names someone else: no way to tell which
+    # entry is the asker, so nothing is rewritten
+    carried = _asker(household_size=2, adult_ages=[34, 70])
+    merged = carried.updated_with(IntakeFacts(adult_age=40))
+    assert merged.adult_ages == [34, 70]
+    assert merged.adult_age == 40
+
+
+def test_restating_both_or_neither_leaves_the_ages_as_stated():
+    carried = _asker(household_size=2, adult_age=34, adult_ages=[34, 70])
+    both = carried.updated_with(IntakeFacts(adult_age=41, adult_ages=[41, 72]))
+    assert (both.adult_age, both.adult_ages) == (41, [41, 72])
+    neither = carried.updated_with(IntakeFacts(monthly_gross_income=500))
+    assert (neither.adult_age, neither.adult_ages) == (34, [34, 70])
+
+
+def test_a_shrinking_household_size_alone_keeps_the_asker_and_drops_the_rest():
+    # "we're two" (40 and 38), then "it's just me": the 38 is gone, and
+    # nothing says it was not the 40
+    carried = _asker(household_size=2, adult_age=40, adult_ages=[40, 38])
+    merged = carried.updated_with(IntakeFacts(household_size=1))
+    assert merged.household_size == 1
+    assert merged.adult_age == 40
+    assert merged.adult_ages == [40]
+
+
+def test_a_shrinking_size_clears_a_list_it_cannot_cut_down():
+    carried = _asker(household_size=3, adult_age=40, adult_ages=[40, 38, 36])
+    merged = carried.updated_with(IntakeFacts(household_size=2))
+    assert merged.adult_age == 40
+    assert merged.adult_ages is None
+
+
+def test_a_size_that_still_holds_every_age_leaves_the_list_alone():
+    carried = _asker(household_size=3, adult_age=40, adult_ages=[40, 38])
+    merged = carried.updated_with(IntakeFacts(household_size=3))
+    assert merged.adult_ages == [40, 38]
+
+
+def test_an_impossible_asker_age_is_dropped_not_raised():
+    # the router swallows an overlay failure and keeps the carried
+    # profile, which would throw away the income the round also stated
+    carried = _asker(adult_age=40, monthly_gross_income=2_000)
+    merged = carried.updated_with(
+        IntakeFacts(adult_age=131, monthly_gross_income=1_500)
+    )
+    assert merged.adult_age == 40
+    assert merged.monthly_gross_income == 1_500
+
+
+def test_to_profile_drops_an_impossible_asker_age():
+    extraction = IntakeExtraction(
+        state="OH", household_size=1, monthly_gross_income=900, adult_age=131
+    )
+    assert extraction.to_profile().adult_age is None
