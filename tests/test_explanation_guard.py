@@ -254,6 +254,11 @@ def test_the_page_shows_the_engine_results_without_the_prose(monkeypatch):
                 "finalize": "1",
             },
         )
+        # Once #14 is in, a read-back comes before the report.
+        if 'id="read-back"' in resp.text:
+            from tests.readback import confirm_facts
+
+            resp = confirm_facts(client, resp.text)
     assert "ZEBRA" not in resp.text
     assert "couldn&#39;t generate" in resp.text
     assert "SNAP" in resp.text
