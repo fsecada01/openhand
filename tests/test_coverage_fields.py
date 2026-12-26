@@ -17,7 +17,11 @@ from app.engine import eitc, medicaid, medicare, snap
 from app.engine.runner import evaluate
 from app.llm import explain
 from app.main import app
-from app.schemas import Explanation, HouseholdProfile
+from app.schemas import (
+    Explanation,
+    ExplanationSection,
+    HouseholdProfile,
+)
 
 AS_OF = date(2026, 12, 1)
 STALE = date(2031, 1, 1)
@@ -233,15 +237,25 @@ def test_api_results_carry_the_lists():
 def test_the_lists_are_not_sent_to_the_explain_model(monkeypatch):
     sent = {}
 
+    profile = _profile()
+    determinations = evaluate(profile, as_of=AS_OF)
+    # One section per program, as the explanation guard (#15) expects.
+    summary = Explanation(
+        intro="Hi.",
+        sections=[
+            ExplanationSection(heading=d.program_name, points=["See below."])
+            for d in determinations
+        ],
+        closing="Bye.",
+    )
+
     def parse(**kwargs):
         sent.update(kwargs)
-        summary = Explanation(intro="Hi.", sections=[], closing="Bye.")
         return SimpleNamespace(parsed_output=summary)
 
     client = SimpleNamespace(messages=SimpleNamespace(parse=parse))
     monkeypatch.setattr(explain, "get_client", lambda: client)
-    profile = _profile()
-    explain.explain(profile, evaluate(profile, as_of=AS_OF))
+    explain.explain(profile, determinations)
     content = sent["messages"][0]["content"]
     assert "not_modeled" not in content
     assert '"modeled"' not in content
