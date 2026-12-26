@@ -84,6 +84,57 @@
         <div class="print-only text-sm mt-2" data-coverage-print>
           {{ coverage_lists() }}
         </div>
+        {# A "no" here is an estimate, and people give up on it. Three
+           cases differ: a result withheld for immigration status sends
+           people to legal help before they apply, claiming the tax credit wrongly on a return
+           can bar a household from it for years, and Medicare's "no"
+           usually means wait or ask for disability benefits first. #}
+        {% if d.status.value in ("likely_ineligible", "undetermined") %}
+        <div class="text-sm mt-2 p-2 rounded border border-base-300"
+             data-apply-anyway>
+          {% if d.caveats
+                | selectattr("code", "equalto", "immigration_category")
+                | list %}
+          <p class="font-medium">This is not the last word</p>
+          <p>
+            This tool does not decide. Immigration status can change the
+            answer, so talk to a free legal helper before you apply or
+            decide not to. If you do apply, give true answers.
+          </p>
+          {% elif d.program == "eitc" %}
+          <p class="font-medium">This is not the last word</p>
+          <p>
+            This tool does not decide. A free tax helper (called VITA)
+            can check your case: call 800-906-9887. Claim this credit on
+            your tax return only if you meet the IRS rules.
+          </p>
+          <a class="link" target="_blank" rel="noopener"
+             href="https://www.irs.gov/individuals/free-tax-return-preparation-for-qualifying-taxpayers">
+            Find a free tax help site</a>
+          {% elif d.program == "medicare_disability" %}
+          <p class="font-medium">This is not the last word</p>
+          <p>
+            This tool does not decide. Social Security handles
+            disability benefits and Medicare, and can tell you where you
+            stand. If you ask them, give true answers.
+          </p>
+          <a class="link" target="_blank" rel="noopener"
+             href="https://www.ssa.gov/benefits/disability/">
+            Read about disability benefits</a>
+          {% else %}
+          <p class="font-medium">
+            {{ "You can apply even if this says no"
+               if d.status.value == "likely_ineligible"
+               else "You can apply even if we can't tell" }}
+          </p>
+          <p>
+            This tool does not decide. Only the office that runs the
+            program can say yes or no. To apply, use the How to apply
+            button below, and give true answers.
+          </p>
+          {% endif %}
+        </div>
+        {% endif %}
       </div>
     </div>
     <div class="card-actions items-center justify-between mt-3
