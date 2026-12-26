@@ -111,7 +111,8 @@ _CLAIMS = tuple(
 # "see if you or your children qualify".
 _CONDITIONAL = re.compile(
     r"\b(?:if|whether|whether or not|unless|you think|when|once|after|"
-    r"before|until|how much|decides? that|what|which(?:\s+(?:programs?|benefits?))?)\s+"
+    r"before|until|how much|decides? that|what|"
+    r"which(?:\s+(?:programs?|benefits?))?)\s+"
     r"(?:(?:you|your\s+\w+)\s+(?:and|or)\s+)?$"
 )
 # A negation that denies what follows. "No doubt you qualify" and "not
