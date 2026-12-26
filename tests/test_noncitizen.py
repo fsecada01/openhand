@@ -168,6 +168,11 @@ def _stub(monkeypatch, stated: str | None = None):
 def _post(**data) -> str:
     with TestClient(app) as client:
         resp = client.post("/screen", data={"narrative": "help", **data})
+        # Once #14 is in, a read-back comes before the report.
+        if 'id="read-back"' in resp.text:
+            from tests.readback import confirm_facts
+
+            resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     return resp.text
 
@@ -309,10 +314,15 @@ def test_it_is_not_saved_logged_or_searched(monkeypatch, tmp_engine, caplog):
 
     caplog.set_level(logging.DEBUG)
     with TestClient(app) as client:
-        client.post(
+        resp = client.post(
             "/screen",
             data={"narrative": "help", "noncitizen": "yes", "confirmed": "1"},
         )
+        # Once #14 is in, a read-back comes before the report.
+        if 'id="read-back"' in resp.text:
+            from tests.readback import confirm_facts
+
+            confirm_facts(client, resp.text)
     saved = json.dumps(rows(), default=str).lower()
     assert tavily.queries, "expected gap searches for the withheld results"
     searched = " ".join(tavily.queries).lower()
