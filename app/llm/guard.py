@@ -76,7 +76,6 @@ _BENEFITS = tuple(
         rf"|(?:offer|provide)(?:\s+{_YOU})?)\s+"
         rf"|\b(?:gives|pays|sends)\s+{_YOU}\s+"
         r"|\b(?:benefit|credit|help|aid|assistance)\s+(?:of|worth)\s+"
-        r"|\bas much as\s+"
         r"|\b(?:could|can|may|might|will|would)\s+be\s+worth\s+"
         r"|\b(?:benefit|credit|help|aid|assistance)\s+"
         r"(?:could|can|may|might|will|would)\s+be\s+(?:worth\s+)?"
@@ -86,8 +85,10 @@ _BENEFITS = tuple(
         r"(?:benefits|help|aid|assistance)\b",
     )
 )
-# How the engine writes a second estimate inside a reason.
-_ESTIMATE = re.compile(r"about \$[\d,]+")
+# The amount an `estimated_benefit` leads with (what follows may be a
+# maximum), and the two amounts a result with two readings gives.
+_LEAD = re.compile(r"^(?:about|up to) \$[\d,]+")
+_READING = re.compile(r"(?:credit is|it is) (about \$[\d,]+)")
 _SCALE = {"k": 1_000, "thousand": 1_000, "million": 1_000_000}
 # The profile's money fields; a count or an age is not a dollar figure.
 _MONEY = re.compile(r"^(monthly_|annual_|liquid_assets$)")
@@ -124,25 +125,39 @@ _ON_APPROVAL = re.compile(
     r"accept\w*)\b"
 )
 # A promise is denied by anything earlier in its clause: "not a
-# decision or a guarantee".
+# decision or a guarantee". A spaced dash, "so", "because" and "but"
+# start another clause.
 _DENIED = re.compile(
     r"(?:\bnot\b(?!\s+(?:only|just|merely))|n't\b|\bnever\b|\bcannot\b|"
     r"\bno\b(?!\s+(?:doubt|question|worr))|\bnone\b|\bnobody\b|"
-    r"\bnothing\b)[^,;:\u2014]*$"
+    r"\bnothing\b)"
+    r"(?:(?!\s[-\u2013]\s|\bso\b|\bbecause\b|\bbut\b)[^,;:\u2014])*$"
 )
 # "The office decides if you qualify" asserts nothing, and neither does
 # "see if you or your children qualify".
 _CONDITIONAL = re.compile(
-    r"\b(?:if|whether|whether or not|unless|you think|when|once|after|"
-    r"before|until|how much|decides? that|what|"
-    r"which(?:\s+(?:programs?|benefits?))?)\s+"
+    r"\b(?:if(?:\s+it\s+(?:turns out|appears|seems)(?:\s+that)?)?|whether|"
+    r"whether or not|unless|you think|when|once|after|before|until|"
+    r"decides? that|"
+    # "How much food help you qualify for."
+    r"(?:how much|what|which)(?:(?:\s+(?!you\b)\w+){0,2}?\s+"
+    r"(?:programs?|benefits?|help|money|aid|assistance|credit|coverage|"
+    r"support))?)\s+"
     r"(?:(?:you|your\s+\w+)\s+(?:and|or)\s+)?$"
+)
+# What may stand between a negation and the claim it denies, as in "we
+# can't be sure you qualify". Any other word means the negation is
+# about something else: "you don't pay rent so you qualify".
+_BRIDGE = (
+    r"(?:think|mean|means|say|saying|guarantee|guaranteed|promise|confirm|"
+    r"decide|determine|tell|know|show|prove|assume|be|sure|certain|clear|"
+    r"yet|to|can|that|you|necessarily)"
 )
 # A negation that denies what follows. "No doubt you qualify" and "not
 # only do you qualify" deny nothing.
 _NEGATED = re.compile(
-    r"(?:(?:\bnot\b(?!\s+(?:only|just|merely))|n't\b|\bnever\b|"
-    r"\bcannot\b|\bno one\b|\bnobody\b|\bnothing\b)(?:\s+\w+){0,3}"
+    rf"(?:(?:\bnot\b|n't\b|\bnever\b|\bcannot\b|\bno one\b|\bnobody\b|"
+    rf"\bnothing\b)(?:\s+{_BRIDGE}){{0,4}}"
     r"|\bno)\s*$"
     # "Not a final decision that you qualify."
     r"|(?:n't|\bnot)\s+(?:a|an)\s+(?:\w+\s+){0,4}that\s*$"
@@ -213,18 +228,15 @@ def _stated_benefits(line: str) -> set[float]:
 
 
 def _estimates(determinations: list[Determination]) -> set[float]:
-    """Every benefit amount the engine estimated, including the second
-    one a result with two readings gives in its reasons.
+    """The benefit amounts the engine estimated for this person,
+    including the second one a result with two readings gives.
     """
     texts = []
     for det in determinations:
         if det.estimated_benefit:
-            texts.append(det.estimated_benefit)
-            texts.extend(
-                found
-                for reason in det.reasons
-                for found in _ESTIMATE.findall(reason)
-            )
+            texts.extend(_LEAD.findall(det.estimated_benefit))
+            for reason in det.reasons:
+                texts.extend(_READING.findall(reason))
     return set().union(*map(_figures, texts))
 
 

@@ -442,3 +442,88 @@ def test_a_hedged_payment_of_the_estimate_may_be_shown():
     amount = re.search(r"\$[\d,]+", estimate)[0]
     line = f"If approved, you will get up to {amount} a month."
     assert _problems(line) == set()
+
+
+def _family_eitc():
+    family = HouseholdProfile(
+        state="OH",
+        household_size=3,
+        monthly_gross_income=2_000,
+        num_children=2,
+        adult_age=30,
+    )
+    return family, evaluate(family, as_of=date(2026, 12, 1))
+
+
+def _payment_problems(line, profile, results):
+    text = _explanation(line, headings=[d.program_name for d in results])
+    return guard.problems(text, results, profile)
+
+
+def test_the_most_a_credit_can_be_is_not_the_persons_estimate():
+    family, results = _family_eitc()
+    benefit = next(d for d in results if d.program == "eitc").estimated_benefit
+    estimate, maximum = re.findall(r"\$[\d,]+", benefit)
+    said = f"You could get about {estimate}."
+    assert _payment_problems(said, family, results) == []
+    said = f"You could get up to {maximum}."
+    assert _payment_problems(said, family, results) == ["dollar_figure"]
+
+
+def test_a_tax_deduction_is_not_a_benefit():
+    owner = HouseholdProfile(
+        state="OH",
+        household_size=2,
+        monthly_gross_income=4_000,
+        num_children=1,
+        is_self_employed=True,
+        monthly_gross_receipts=3_000,
+        monthly_earned_income=2_000,
+    )
+    results = evaluate(owner, as_of=date(2026, 12, 1))
+    deduction = re.search(
+        r"tax \(about (\$[\d,]+) a year", str([d.reasons for d in results])
+    )[1]
+    said = f"You could get about {deduction}."
+    assert _payment_problems(said, owner, results) == ["dollar_figure"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "You don't pay rent so you qualify.",
+        "If you don't have insurance you qualify.",
+        "Don't worry - help is guaranteed.",
+        "Don't worry \u2013 it is guaranteed.",
+        "You don't pay rent so it is guaranteed.",
+        "What a relief you qualify.",
+    ],
+)
+def test_a_negation_about_something_else_does_not_deny(line):
+    assert "eligibility_claim" in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "The office decides how much food help you qualify for.",
+        "See which food programs you qualify for.",
+        "Learn what kind of help you qualify for.",
+        "If it turns out you qualify, apply.",
+        "It is not certain you qualify.",
+        "This does not mean you are eligible.",
+        "We cannot promise you qualify.",
+        "We can't be sure you qualify.",
+        "No one can say you qualify until you apply.",
+        "Don't assume you'll be approved.",
+        "It's not guaranteed that you qualify.",
+    ],
+)
+def test_more_careful_wording_is_allowed(line):
+    assert "eligibility_claim" not in _problems(line)
+
+
+def test_a_limit_said_as_much_as_is_not_a_payment():
+    assert not guard._stated_benefits(
+        "You can have as much as $3,000 in the bank."
+    )
