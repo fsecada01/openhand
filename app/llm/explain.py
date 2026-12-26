@@ -51,7 +51,11 @@ def explain(
     profile: HouseholdProfile, determinations: list[Determination]
 ) -> Explanation:
     payload = {
-        "household": profile.model_dump(mode="json"),
+        # The citizenship answer stays out: the caveat on a result
+        # already says what the person needs to hear.
+        "household": profile.model_dump(
+            mode="json", exclude={"household_has_noncitizen_member"}
+        ),
         # The coverage lists are for the person to read as the engine
         # wrote them; the model has nothing to add to them.
         "determinations": [

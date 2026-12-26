@@ -97,6 +97,14 @@ there is not excepted. Not modeled: caring for an incapacitated person,
 student status, ALS or ESRD, hours worked, and state exemptions or area
 waivers.
 
+**Citizenship** is one optional question, with no answer preselected. If
+someone in the household is not a U.S. citizen, or the person would
+rather not say, SNAP and Medicaid show **undetermined** with a pointer to
+free legal help, because the category rules are not modeled
+([USDA memo](https://www.fns.usda.gov/sites/default/files/resource-files/OBBB-Implementation-Memo-Alien-SNAP-Eligibility-Oct31.pdf),
+[CMS letter](https://www.medicaid.gov/federal-policy-guidance/downloads/sho26001.pdf)).
+The answer is never saved, logged, or sent to the search service.
+
 ## 🚀 Quickstart
 
 ```bash

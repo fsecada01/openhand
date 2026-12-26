@@ -26,6 +26,7 @@ from app.schemas import (
     Explanation,
     HouseholdProfile,
     IntakeExtraction,
+    NoncitizenAnswer,
 )
 from app.services import disability_lookup, resource_search
 from app.ui import catalog
@@ -193,6 +194,23 @@ def _parse_carried_profile(profile_json: str) -> HouseholdProfile | None:
         return None
 
 
+def _withholding_answer(
+    *answers: NoncitizenAnswer | None,
+) -> NoncitizenAnswer | None:
+    """The answer to use when the question and the story both speak:
+    the one that withholds a result wins, so a "no" clicked on the form
+    cannot turn a stated "yes" back into an eligible result.
+    """
+    for answer in (
+        NoncitizenAnswer.yes,
+        NoncitizenAnswer.prefer_not_to_say,
+        NoncitizenAnswer.no,
+    ):
+        if answer in answers:
+            return answer
+    return None
+
+
 @router.get("/", response_class=HTMLResponse)
 async def index():
     return HTMLResponse(catalog.render("Home"))
@@ -240,7 +258,11 @@ async def screen(
     # this round's NEW text (see _phase2_refresh) instead of
     # re-extracting the whole accumulated narrative every round.
     profile_json: Annotated[str, Form()] = "",
+    # The optional citizenship question on Confirm. It lives in the
+    # page only, and is carried until the report is built.
+    noncitizen: Annotated[str, Form()] = "",
 ):
+    answered = NoncitizenAnswer._value2member_map_.get(noncitizen)
     token = request_id_var.set(uuid.uuid4().hex[:8])
     try:
         addition = narrative.strip()
@@ -292,6 +314,7 @@ async def screen(
                 round_num=round_num,
                 offer_feedback=not at_round_limit,
                 question=addition or None,
+                answered=answered,
             )
 
         # Required facts (state/household_size/income) have to be in
@@ -308,6 +331,7 @@ async def screen(
                     question=extraction.clarifying_question,
                     prior_narrative=combined,
                     round_num=round_num + 1,
+                    noncitizen=answered or "",
                 )
             )
 
@@ -348,6 +372,7 @@ async def screen(
                     prior_narrative=combined,
                     round_num=round_num + 1,
                     confirm_round=confirm_round + 1,
+                    noncitizen=answered or "",
                 )
             )
 
@@ -357,6 +382,7 @@ async def screen(
             session,
             round_num=round_num,
             offer_feedback=not at_round_limit,
+            answered=answered,
         )
         # The first report is the one thing counted as a check: it is
         # reached once per check, after the report rendered. Phase-2
@@ -463,6 +489,7 @@ def _render_results(
     round_num: int,
     offer_feedback: bool,
     question: str | None = None,
+    answered: NoncitizenAnswer | None = None,
 ) -> HTMLResponse:
     """Extract supplemental facts, build the profile, render a report.
 
@@ -481,6 +508,9 @@ def _render_results(
         supplemental = None
 
     profile = extraction.to_profile(supplemental)
+    profile.household_has_noncitizen_member = _withholding_answer(
+        answered, profile.household_has_noncitizen_member
+    )
     profile.disability_diagnosis_match = disability_lookup.lookup(
         session, combined
     )

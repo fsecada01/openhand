@@ -2,12 +2,12 @@
 
 from datetime import UTC, date, datetime, timedelta
 
-from app.engine import eitc, medicaid, medicare, snap
+from app.engine import eitc, immigration, medicaid, medicare, snap
 from app.engine import thresholds as t
 from app.engine.coverage import NOTHING_CHECKED
 from app.schemas import Determination, HouseholdProfile, Status
 
-ENGINE_VERSION = "0.8.0-poc"
+ENGINE_VERSION = "0.9.0-poc"
 
 
 def us_today() -> date:
@@ -105,4 +105,4 @@ def evaluate(
                 eitc.APPLY_URL,
             )
         )
-    return [d for d in results if d is not None]
+    return [immigration.apply(profile, d) for d in results if d is not None]
