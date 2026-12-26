@@ -66,7 +66,7 @@ _FIGURES = tuple(
 _YOU = r"(?:you|your\s+(?:family|household))"
 _HEDGE = (
     r"(?:(?:up to|about|around|as much as|nearly|roughly|at least|"
-    r"a maximum of)\s+)?"
+    r"a maximum of)\s+)?(?:an?\s+)?(?:(?:extra|additional)\s+)?"
 )
 _BENEFITS = tuple(
     re.compile(pattern)
@@ -93,10 +93,11 @@ _SCALE = {"k": 1_000, "thousand": 1_000, "million": 1_000_000}
 # The profile's money fields; a count or an age is not a dollar figure.
 _MONEY = re.compile(r"^(monthly_|annual_|liquid_assets$)")
 
-_WHO = (
-    r"(?:you(?: and (?:your )?(?:family|household|kids|children|child))?"
-    r"|your (?:family|household|kids|children|child|kid))"
+_RELATIVE = (
+    r"(?:family|household|kids?|child(?:ren)?|son|daughter|baby|spouse|"
+    r"partner|husband|wife|mother|father|mom|dad|parents?|grandchild(?:ren)?)"
 )
+_WHO = rf"(?:you(?: and (?:your )?{_RELATIVE})?|your {_RELATIVE})"
 _SURELY = (
     r"(?:\s+(?:do|does|will|definitely|also|now|absolutely|certainly|"
     r"clearly|should|surely|already|easily|both|all|automatically|fully|"
@@ -106,7 +107,8 @@ _SURELY = (
 _CLAIMS = tuple(
     re.compile(pattern)
     for pattern in (
-        rf"\b{_WHO}(?:'d)?{_SURELY}(?:\s+would)?\s+qualif(?:y|ies)\b",
+        rf"\b{_WHO}(?:'d|'ll|(?:'re|\s+are|\s+is)\s+going\s+to)?{_SURELY}"
+        r"(?:\s+would)?\s+qualif(?:y|ies)\b",
         rf"\b{_WHO}(?:{_SURELY}\s+(?:are|is|will be|should be|would be)"
         rf"|'re|'ll be|'d be){_SURELY}\s+(?:eligible|qualified|approved)\b",
         rf"\b{_WHO}(?:{_SURELY}\s+(?:have|has)|'ve){_SURELY}\s+"
@@ -117,8 +119,8 @@ _PAYMENT = re.compile(
     r"\byou(?:\s+will|'ll)\s+(?:get|receive)\s+(?:\w+\s+){0,3}?\$"
 )
 _GUARANTEE = re.compile(r"\bguarantee")
-# "You would qualify if ..." says the person does not, as things are.
-_SUPPOSING = re.compile(r"\b(?:would|should)\b|'d\b")
+# "You are eligible if your income is under the limit" sets a condition.
+_IF_AFTER = re.compile(r"(?:\s+for(?:\s+\w+){1,4}?|\s+for)?(?:\s+only)?\s+if\b")
 # "If approved, you will get ..." promises nothing yet.
 _ON_APPROVAL = re.compile(
     r"\b(?:if|once|when|after)\b.*\b(?:approv\w*|qualif\w*|eligible|"
@@ -145,19 +147,23 @@ _CONDITIONAL = re.compile(
     r"support))?)\s+"
     r"(?:(?:you|your\s+\w+)\s+(?:and|or)\s+)?$"
 )
+_RELATIVE_CLAUSE = re.compile(
+    r"\b(?:the|any|other|all)\s+(?:help|programs?|benefits?|aid|support)\s+"
+    r"(?:that\s+)?(?:you may or may not know\s+)?$"
+)
 # What may stand between a negation and the claim it denies, as in "we
 # can't be sure you qualify". Any other word means the negation is
 # about something else: "you don't pay rent so you qualify".
 _BRIDGE = (
     r"(?:think|mean|means|say|saying|guarantee|guaranteed|promise|confirm|"
     r"decide|determine|tell|know|show|prove|assume|be|sure|certain|clear|"
-    r"yet|to|can|that|you|necessarily)"
+    r"yet|to|can|that|you|necessarily|look|seem|appear|like|as|if)"
 )
 # A negation that denies what follows. "No doubt you qualify" and "not
 # only do you qualify" deny nothing.
 _NEGATED = re.compile(
     rf"(?:(?:\bnot\b|n't\b|\bnever\b|\bcannot\b|\bno one\b|\bnobody\b|"
-    rf"\bnothing\b)(?:\s+{_BRIDGE}){{0,4}}"
+    rf"\bnothing\b|\bunlikely\b)(?:\s+(?:{_BRIDGE}|it|is|will)){{0,4}}"
     r"|\bno)\s*$"
     # "Not a final decision that you qualify."
     r"|(?:n't|\bnot)\s+(?:a|an)\s+(?:\w+\s+){0,4}that\s*$"
@@ -247,12 +253,14 @@ def _is_claim(part: str, match: re.Match) -> bool:
         return not _DENIED.search(before)
     if _CONDITIONAL.search(before) or _NEGATED.search(before):
         return False
+    if _RELATIVE_CLAUSE.search(before):
+        return False
     if part.endswith("?") and _ASKING.search(before):
         return False
+    after = part[match.end() :]
     if match.re is _PAYMENT:
-        return not _ON_APPROVAL.search(before)
-    supposed = _SUPPOSING.search(match[0])
-    return not (supposed and re.match(r"\s+if\b", part[match.end() :]))
+        return not (_ON_APPROVAL.search(before) or _ON_APPROVAL.search(after))
+    return not _IF_AFTER.match(after)
 
 
 def _claims_eligibility(line: str, engine: set[str]) -> bool:

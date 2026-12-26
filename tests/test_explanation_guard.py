@@ -527,3 +527,51 @@ def test_a_limit_said_as_much_as_is_not_a_payment():
     assert not guard._stated_benefits(
         "You can have as much as $3,000 in the bank."
     )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "You'll qualify for SNAP.",
+        "You'll definitely qualify.",
+        "You're going to qualify.",
+        "Your kids are going to qualify.",
+        "Your daughter qualifies for CHIP.",
+        "Your son is eligible.",
+        "Your baby will be eligible.",
+        "You and your spouse qualify.",
+        "You qualify even if you work.",
+    ],
+)
+def test_more_subjects_and_tenses_are_still_claims(line):
+    assert "eligibility_claim" in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "You are eligible if your income is under the limit.",
+        "You qualify for this only if you apply.",
+        "You will get $0 a month if you're approved.",
+        "You'll get $0 once you are accepted.",
+        "It doesn't look like you qualify.",
+        "It doesn't seem you are eligible.",
+        "It is unlikely you will qualify.",
+        "Apply for the help you qualify for.",
+        "These are the programs you may or may not know you qualify for.",
+    ],
+)
+def test_conditions_and_doubts_are_not_claims(line):
+    assert "eligibility_claim" not in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "You could get a $2,000 credit.",
+        "You could receive an extra $2,000.",
+        "You may get an additional $900.",
+    ],
+)
+def test_an_article_before_a_made_up_payment_does_not_hide_it(line):
+    assert "dollar_figure" in _problems(line)
