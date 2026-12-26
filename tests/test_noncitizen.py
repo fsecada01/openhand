@@ -20,6 +20,7 @@ from app.main import app
 from app.routers import screen as screen_router
 from app.schemas import (
     Explanation,
+    ExplanationSection,
     HouseholdProfile,
     IntakeExtraction,
     SupplementalFacts,
@@ -325,17 +326,27 @@ def test_it_is_not_saved_logged_or_searched(monkeypatch, tmp_engine, caplog):
 @pytest.mark.parametrize("answer", ["yes", "prefer_not_to_say"])
 def test_the_summary_model_is_not_sent_the_answer(monkeypatch, answer):
     sent: list[str] = []
+    profile = _profile(answer)
+    determinations = evaluate(profile, as_of=AS_OF)
+    summary = Explanation(
+        intro="Hi.",
+        sections=[
+            ExplanationSection(heading=d.program_name, points=["See below."])
+            for d in determinations
+            if d.program not in COVERED
+        ],
+        closing="Bye.",
+    )
 
     class _Messages:
         def parse(self, **kwargs):
             sent.append(kwargs["messages"][0]["content"])
-            return type("R", (), {"parsed_output": None})()
+            return type("R", (), {"parsed_output": summary})()
 
     monkeypatch.setattr(
         explain, "get_client", lambda: type("C", (), {"messages": _Messages()})
     )
-    profile = _profile(answer)
-    explain.explain(profile, evaluate(profile, as_of=AS_OF))
+    explain.explain(profile, determinations)
     assert FIELD not in sent[0]
     assert "immigration_category" not in sent[0]
     for word in WORDS:

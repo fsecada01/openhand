@@ -51,10 +51,15 @@ Hard rules:
 def explain(
     profile: HouseholdProfile, determinations: list[Determination]
 ) -> Explanation:
+    # The citizenship answer stays out, so a result it withheld is left
+    # out too: its caveat would say what the answer was. The card says
+    # what the person needs to hear.
+    shown = [
+        d
+        for d in determinations
+        if all(c.code != immigration.CODE for c in d.caveats)
+    ]
     payload = {
-        # The citizenship answer stays out, so a result it withheld is
-        # left out too: its caveat would say what the answer was. The
-        # card says what the person needs to hear.
         "household": profile.model_dump(
             mode="json", exclude={"household_has_noncitizen_member"}
         ),
@@ -62,8 +67,7 @@ def explain(
         # wrote them; the model has nothing to add to them.
         "determinations": [
             d.model_dump(mode="json", exclude={"modeled", "not_modeled"})
-            for d in determinations
-            if all(c.code != immigration.CODE for c in d.caveats)
+            for d in shown
         ],
     }
     client = get_client()
