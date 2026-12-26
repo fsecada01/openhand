@@ -1,7 +1,7 @@
 <Layout
   path="/about"
   title="About — OpenHand"
-  description="How OpenHand works: a rules engine decides what you may qualify for and a language model only explains it. No accounts, no names, and nothing about you or what you write is kept."
+  description="How OpenHand works: a rules engine decides what you may qualify for and a language model only explains it. No accounts, no names, and OpenHand keeps nothing about you or what you write."
 >
   <article class="space-y-10">
     <div>
@@ -69,7 +69,7 @@
       </p>
     </div>
 
-    <div>
+    <div id="your-data">
       <h2 class="font-display text-2xl font-semibold">
         What's collected, and where it goes
       </h2>
@@ -86,9 +86,9 @@
       </p>
       <p class="text-base opacity-75 mt-3 max-w-xl">
         To read your story and explain the results, OpenHand sends
-        what you type to Anthropic's Claude models. Anthropic says it
-        deletes these within 30 days, unless a message is flagged for
-        breaking its usage rules. Claude reads and explains &mdash; it
+        what you type to Anthropic's Claude models.
+        <RetentionTerms />
+        Claude reads and explains &mdash; it
         never decides what you qualify for; that's the rules engine's
         job.
       </p>
