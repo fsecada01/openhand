@@ -17,7 +17,12 @@ from app.engine import eitc, medicaid, medicare, snap
 from app.engine.runner import evaluate
 from app.llm import explain
 from app.main import app
-from app.schemas import Explanation, HouseholdProfile
+from app.schemas import (
+    Explanation,
+    ExplanationSection,
+    HouseholdProfile,
+    Status,
+)
 
 AS_OF = date(2026, 12, 1)
 STALE = date(2031, 1, 1)
@@ -197,7 +202,7 @@ def test_a_combined_snap_result_keeps_elderly_only_checks_conditional():
 def test_medicare_does_not_claim_to_know_about_ssdi_nobody_mentioned():
     det = _result("medicare_disability", has_als_or_esrd=True)
     assert "whether you get ssdi" not in _text(det.modeled)
-    assert "none was mentioned" in _text(det.not_modeled)
+    assert "none was counted" in _text(det.not_modeled)
 
 
 @pytest.mark.parametrize("program", ["medicare_disability", "eitc"])
@@ -233,15 +238,147 @@ def test_api_results_carry_the_lists():
 def test_the_lists_are_not_sent_to_the_explain_model(monkeypatch):
     sent = {}
 
+    profile = _profile()
+    determinations = evaluate(profile, as_of=AS_OF)
+    # One section per program, as the explanation guard (#15) expects.
+    summary = Explanation(
+        intro="Hi.",
+        sections=[
+            ExplanationSection(heading=d.program_name, points=["See below."])
+            for d in determinations
+        ],
+        closing="Bye.",
+    )
+
     def parse(**kwargs):
         sent.update(kwargs)
-        summary = Explanation(intro="Hi.", sections=[], closing="Bye.")
         return SimpleNamespace(parsed_output=summary)
 
     client = SimpleNamespace(messages=SimpleNamespace(parse=parse))
     monkeypatch.setattr(explain, "get_client", lambda: client)
-    profile = _profile()
-    explain.explain(profile, evaluate(profile, as_of=AS_OF))
+    explain.explain(profile, determinations)
     content = sent["messages"][0]["content"]
     assert "not_modeled" not in content
     assert '"modeled"' not in content
+
+
+# --- from proctor's review ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # fails the gross test unless the household is elderly/disabled
+        dict(monthly_gross_income=3_500, monthly_housing_cost=2_000),
+        # fails the general savings limit, not the elderly one
+        dict(state="TN", liquid_assets=4_000, monthly_housing_cost=900),
+    ],
+)
+def test_snap_either_way_result_lists_what_the_other_reading_checked(
+    overrides,
+):
+    det = _result("snap", **overrides)
+    assert det.status.value == "possibly_eligible"
+    missed = _text(det.not_modeled)
+    assert "first income limit" not in missed
+    assert "already decides" not in missed
+    assert "income comes from a job" in missed
+    checked = _text(det.modeled)
+    assert "income and any costs you shared" in checked
+    assert "in case that's you" in checked
+
+
+@pytest.mark.parametrize("ages", [dict(adult_age=70), dict(adult_ages=[64])])
+def test_snap_does_not_say_you_didnt_say_after_an_age_of_60(ages):
+    det = _result("snap", household_size=1, **ages)
+    line = next(x for x in det.not_modeled if "60 or older" in x)
+    assert "you didn't say" not in line
+    assert "age you gave" in line
+
+
+def test_snap_only_names_costs_that_could_have_counted():
+    det = _result(
+        "snap", has_elderly_or_disabled=False, monthly_housing_cost=900
+    )
+    line = next(x for x in det.not_modeled if x.startswith("Costs you"))
+    assert "utilities" in line
+    assert "rent" not in line
+    assert "medical" not in line
+
+
+def test_snap_elderly_path_names_no_second_limit():
+    det = _result("snap", has_elderly_or_disabled=True)
+    assert "net income limit" in _text(det.modeled)
+    assert "second" not in _text(det.modeled)
+
+
+def test_medicaid_says_the_screener_did_not_compare_income():
+    det = _result("medicaid_adult", state="WI")
+    missed = _text(det.not_modeled)
+    assert "turn on it" not in missed
+    assert "doesn't check your state's adult income limits" in missed
+
+
+@pytest.mark.parametrize(
+    "overrides, words",
+    [
+        ({}, "as someone not filing jointly"),
+        (
+            dict(filing_status="head_of_household"),
+            "as someone not filing jointly",
+        ),
+        (dict(filing_status="married_joint"), "as married filing jointly"),
+    ],
+)
+def test_eitc_names_the_filing_status_it_used(overrides, words):
+    det = _result("eitc", num_children=1, **overrides)
+    assert words in _text(det.modeled)
+
+
+def test_snap_either_way_no_still_lists_what_applies_to_everyone():
+    det = _result(
+        "snap", monthly_gross_income=9_000, monthly_medical_expenses=300
+    )
+    assert det.status.value == "likely_ineligible"
+    checked = _text(det.modeled)
+    assert "first income limit" in checked
+    assert "in case that's you" in checked
+    assert "medical costs for a member" not in checked
+    assert "net income limit" not in checked
+    assert "first income limit)" not in _text(det.not_modeled)
+
+
+def test_snap_either_way_result_counts_household_size():
+    det = _result("snap", state="TN", liquid_assets=4_000)
+    assert "how many people" in _text(det.modeled)
+
+
+@pytest.mark.parametrize(
+    "program", ["snap", "medicaid_adult", "medicaid_chip_children", "eitc"]
+)
+def test_s_corp_results_say_other_household_income_was_left_out(program):
+    owner = dict(
+        num_children=1,
+        is_self_employed=True,
+        business_structure="s_corp",
+        monthly_w2_wages_from_business=1_000,
+    )
+    det = _result(program, **owner)
+    assert "besides your s-corp pay" in _text(det.not_modeled)
+    plain = _result(program, num_children=1)
+    assert "s-corp" not in _text(plain.not_modeled)
+
+
+@pytest.mark.parametrize(
+    "pay",
+    [
+        {"monthly_w2_wages_from_business": 0},
+        {"monthly_k1_distributions": 2_000},
+    ],
+)
+def test_an_s_corp_no_for_lack_of_wages_says_what_was_left_out(pay):
+    det = _result(
+        "eitc", is_self_employed=True, business_structure="s_corp", **pay
+    )
+    assert det.status == Status.likely_ineligible
+    assert "besides your s-corp pay" in _text(det.not_modeled)
