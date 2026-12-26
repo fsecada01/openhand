@@ -82,7 +82,10 @@ class SnapYear:
                 object.__setattr__(self, f.name, MappingProxyType(value))
 
 
-_SNAP_SOURCE = "https://www.fna.usda.gov/snap/allotment/cola"
+_SNAP_FY2026_SOURCE = (
+    "https://www.fna.usda.gov/sites/default/files/resource-files/"
+    "snap-fy26-incomeEligibilityStandards.pdf"
+)
 _SNAP_FY2027_COLA_SOURCE = (
     "https://www.usda.gov/sites/default/files/guidance-documents/"
     "fna.snap-cola2027.pdf"
@@ -91,7 +94,7 @@ _SNAP_FY2027_COLA_SOURCE = (
 SNAP_YEARS = {
     "FY2026": SnapYear(
         vintage="FY2026 (2025-10-01 to 2026-09-30)",
-        source_url=_SNAP_SOURCE,
+        source_url=_SNAP_FY2026_SOURCE,
         gross_monthly={
             1: 1_696,
             2: 2_292,
@@ -386,7 +389,7 @@ THRESHOLD_SETS = (
         vintage=SNAP_YEARS["FY2026"].vintage,
         effective_from=date(2025, 10, 1),
         effective_through=date(2026, 9, 30),
-        source_url=_SNAP_SOURCE,
+        source_url=_SNAP_FY2026_SOURCE,
         last_verified=date(2026, 7, 13),
     ),
     ThresholdSet(
@@ -395,7 +398,7 @@ THRESHOLD_SETS = (
         vintage=SNAP_YEARS["FY2027"].vintage,
         effective_from=date(2026, 10, 1),
         effective_through=date(2027, 9, 30),
-        source_url=_SNAP_SOURCE,
+        source_url=_SNAP_FY2027_COLA_SOURCE,
         last_verified=date(2026, 10, 11),
     ),
     # The 2026 HHS guidelines apply until the 2027 guidelines take

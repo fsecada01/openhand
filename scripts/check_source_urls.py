@@ -1,12 +1,16 @@
 """Check that the sources the engine cites still exist.
 
-A dead link (HTTP 404 or 410) fails. Anything else that is not a
-success only warns: government sites often refuse automated requests,
-and a network fault says nothing about the source.
+A dead link fails: HTTP 404 or 410, a URL that cannot be requested,
+or a domain that does not exist while other sources answer. Anything
+else that is not a plain success only warns, including a redirect to
+another path (a move to another host at the same path is fine):
+government sites often refuse automated requests, and a network fault
+says nothing about the source.
 
     uv run python -m scripts.check_source_urls
 """
 
+import socket
 from collections.abc import Iterable
 
 import httpx
@@ -17,6 +21,7 @@ from app.engine import thresholds as t
 GONE = {404, 410}
 USER_AGENT = "openhand-source-check"
 TIMEOUT_SECONDS = 20
+NO_SUCH_HOST = {socket.EAI_NONAME, getattr(socket, "EAI_NODATA", None)}
 
 
 def source_urls() -> list[str]:
@@ -31,25 +36,48 @@ def source_urls() -> list[str]:
     return sorted(urls)
 
 
+def _no_such_host(exc: BaseException | None) -> bool:
+    while exc is not None:
+        if isinstance(exc, socket.gaierror):
+            return exc.errno in NO_SUCH_HOST
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def check(url: str, client: httpx.Client) -> tuple[str, str]:
-    """("ok" | "warn" | "broken", what happened) for one URL."""
+    """("ok" | "warn" | "broken" | "unresolved", what happened).
+
+    "unresolved" is a domain that did not resolve; `run` decides what
+    that means from whether anything else answered.
+    """
     try:
         with client.stream("GET", url, follow_redirects=True) as response:
             code = response.status_code
+            destination = response.url
+    except (httpx.UnsupportedProtocol, httpx.InvalidURL) as exc:
+        return "broken", f"{type(exc).__name__}: {exc}"
     except httpx.HTTPError as exc:
-        return "warn", f"{type(exc).__name__}: {exc}"
+        result = "unresolved" if _no_such_host(exc) else "warn"
+        return result, f"{type(exc).__name__}: {exc}"
     detail = f"HTTP {code}"
     if code in GONE:
         return "broken", detail
-    return ("ok" if 200 <= code < 300 else "warn"), detail
+    if not 200 <= code < 300:
+        return "warn", detail
+    if destination.path != httpx.URL(url).path:
+        return "warn", f"{detail}, redirected to {destination}"
+    return "ok", detail
 
 
 def run(urls: Iterable[str], client: httpx.Client) -> int:
     """Report each URL; 1 if any is gone, else 0."""
     annotations = {"warn": "::warning::", "broken": "::error::", "ok": ""}
+    checked = [(url, *check(url, client)) for url in urls]
+    online = any(detail.startswith("HTTP ") for _, _, detail in checked)
     failed = False
-    for url in urls:
-        result, detail = check(url, client)
+    for url, result, detail in checked:
+        if result == "unresolved":
+            result = "broken" if online else "warn"
         failed |= result == "broken"
         print(f"{annotations[result]}{result}: {url} ({detail})")
     return int(failed)
