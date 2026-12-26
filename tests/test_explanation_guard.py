@@ -67,6 +67,14 @@ def test_a_faithful_summary_passes():
         "You are not eligible based on this income.",
         "Benefits are not guaranteed.",
         "You will get a letter from the office.",
+        "These are estimates, not a guarantee.",
+        "Approval isn't guaranteed.",
+        "No one can guarantee this.",
+        "When you are approved, you get a card.",
+        "Once you're approved, use the card at stores.",
+        "Ask how much you qualify for.",
+        "If you and your kids qualify, the office will say.",
+        "Your children may qualify.",
     ],
 )
 def test_careful_wording_is_allowed(line):
@@ -87,6 +95,13 @@ def test_careful_wording_is_allowed(line):
         "You are approved.",
         "You will get $2,000 a month.",
         "If you have kids, you qualify.",
+        "Your children qualify for Medicaid.",
+        "Your family is eligible.",
+        "Your kids are now eligible.",
+        "You and your kids qualify.",
+        "You clearly qualify.",
+        "You should qualify.",
+        "Your household qualifies.",
     ],
 )
 def test_claims_of_eligibility_are_rejected(line):
@@ -116,12 +131,27 @@ def test_an_engine_sentence_repeated_word_for_word_is_allowed():
     assert guard.problems(said, results, senior) == []
 
 
+def test_a_fragment_of_an_engine_sentence_is_still_a_claim():
+    senior = HouseholdProfile(
+        state="OH",
+        household_size=1,
+        monthly_gross_income=900,
+        adult_age=70,
+        has_elderly_or_disabled=True,
+    )
+    results = evaluate(senior, as_of=date(2026, 12, 1))
+    said = Explanation(intro="You qualify", sections=[], closing="")
+    assert "eligibility_claim" in guard.problems(said, results, senior)
+
+
 @pytest.mark.parametrize(
     "line",
     [
         "Your rent is $900 and you bring in $2,000.",
         "That is 2,000 dollars a month.",
         "Your income of $2000.00 counts.",
+        "You bring in 2,000 a month.",
+        "SNAP may ask about 80 hours a month of work.",
     ],
 )
 def test_figures_from_the_profile_are_allowed(line):
@@ -141,6 +171,13 @@ def test_figures_from_the_results_are_allowed():
         "About 12,345 dollars a year.",
         "Up to $9k.",
         "Roughly $1.2 million.",
+        "You could get $900 to 5,000.",
+        "That could be 5,000 a month.",
+        "Around 4,321 per year.",
+        "Worth USD 5,000.",
+        "Household size is $3.",
+        "You could get $2,000 a month in help.",
+        "You may receive up to $900.",
     ],
 )
 def test_made_up_figures_are_rejected(line):
