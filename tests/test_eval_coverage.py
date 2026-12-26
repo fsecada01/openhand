@@ -1,5 +1,6 @@
 """The eval-suite coverage report (E1-T8, issue #18)."""
 
+import ast
 import json
 import re
 import subprocess
@@ -56,9 +57,13 @@ def test_every_rule_module_reports_its_branches(report):
     table = _section(report, "Rule branches")
     modules = sorted((ROOT / "app" / "engine").glob("*.py"))
     for path in modules:
-        if path.name in ("__init__.py", "thresholds.py"):
+        if path.name == "__init__.py":
             continue
-        if " if " in path.read_text(encoding="utf-8"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(
+            isinstance(node, ast.If | ast.For | ast.While)
+            for node in ast.walk(tree)
+        ):
             assert f"| app/engine/{path.name} |" in table
 
 
@@ -102,3 +107,35 @@ def test_fewer_households_means_fewer_branches(tmp_path, report):
         return int(total.split("of")[0])
 
     assert 0 < taken(small) < taken(report)
+
+
+def test_a_result_the_engine_gets_wrong_is_not_counted_as_checked(tmp_path):
+    case = json.loads(json.dumps(CASES[0]))
+    program = next(iter(case["expected"]))
+    right = case["expected"][program]
+    wrong = "likely_ineligible"
+    if right == wrong:
+        wrong = "likely_eligible"
+    case["expected"][program] = wrong
+    case["expected"]["no_such_program"] = "likely_eligible"
+    cases = tmp_path / "wrong.json"
+    cases.write_text(json.dumps({"cases": [case]}), encoding="utf-8")
+    text = _run(tmp_path / "wrong.md", "--cases", str(cases))
+    off = _section(text, "Results that disagree with the hand check")
+    assert f"expected {wrong}, got {right}" in off
+    assert "no_such_program: expected likely_eligible, got nothing" in off
+    assert f"| {program} |" not in _section(text, "Results exercised")
+
+
+def test_agreeing_households_have_no_disagreement_section(report):
+    assert "disagree with the hand check" not in report
+
+
+def test_a_wrapped_condition_is_shown_whole(tmp_path):
+    none = tmp_path / "none.json"
+    none.write_text(json.dumps({"cases": CASES[:1]}), encoding="utf-8")
+    text = _run(tmp_path / "none.md", "--cases", str(none))
+    missed = _section(text, "Branches no household takes")
+    assert not re.search(
+        r"`(if|elif|while|for) \($|`(if|elif) \(`", missed, re.M
+    )

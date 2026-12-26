@@ -18,13 +18,17 @@ import coverage
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "tests" / "eval_households.json"
-# Every engine module counts, so a new one can't be left out by
-# forgetting to list it. The tables of figures hold no rules.
-NOT_RULES = {"__init__.py", "thresholds.py"}
+# Every engine module counts, imported or not, so a new one can't be left
+# out by forgetting to list it.
+ENGINE = ROOT / "app" / "engine"
 
 
-def _run(cases: list[dict], measured: coverage.Coverage) -> dict:
-    """{program: {status: [household names]}}, measuring as it goes."""
+def _run(
+    cases: list[dict], measured: coverage.Coverage
+) -> tuple[dict, list[str]]:
+    """{program: {status: [household names]}} for the results that match
+    the hand check, and a line for each that doesn't.
+    """
     measured.start()
     try:
         # Imported here so the measurement is already running.
@@ -32,17 +36,24 @@ def _run(cases: list[dict], measured: coverage.Coverage) -> dict:
         from app.schemas import HouseholdProfile
 
         seen: dict = defaultdict(lambda: defaultdict(list))
+        wrong = []
         for case in cases:
             results = evaluate(
                 HouseholdProfile(**case["profile"]),
                 as_of=date.fromisoformat(case["as_of"]),
             )
-            for det in results:
-                # A result nobody wrote down was not checked by hand.
-                if det.program not in case["expected"]:
-                    continue
-                seen[det.program][det.status.value].append(case["name"])
-        return seen
+            actual = {det.program: det.status.value for det in results}
+            # Only what someone wrote down was checked by hand.
+            for program, expected in case["expected"].items():
+                got = actual.get(program)
+                if got == expected:
+                    seen[program][got].append(case["name"])
+                else:
+                    wrong.append(
+                        f"- {case['name']}, {program}: expected {expected}, "
+                        f"got {got or 'nothing'}"
+                    )
+        return seen, wrong
     finally:
         measured.stop()
 
@@ -53,6 +64,19 @@ def _branches(measured: coverage.Coverage) -> dict:
         measured.json_report(outfile=str(out))
         files = json.loads(out.read_text(encoding="utf-8"))["files"]
     return {Path(name).as_posix(): data for name, data in files.items()}
+
+
+def _statement(source: list[str], start: int) -> str:
+    """The line at `start`, joined with its wrapped condition."""
+    text = source[start - 1].strip()
+    if text.split(" ", 1)[0] not in ("if", "elif", "while", "for"):
+        return text
+    for line in source[start:]:
+        if text.endswith(":"):
+            break
+        joint = "" if text.endswith("(") or line.strip()[:1] == ")" else " "
+        text += joint + line.strip()
+    return text
 
 
 def _missed_lines(path: str, data: dict) -> list[str]:
@@ -66,12 +90,12 @@ def _missed_lines(path: str, data: dict) -> list[str]:
                 reported.add(start)
                 lines.append(
                     f"- line {start}, never reached: "
-                    f"`{source[start - 1].strip()}`"
+                    f"`{_statement(source, start)}`"
                 )
             continue
         where = f"to line {end}" if end > 0 else "out of the function"
         lines.append(
-            f"- line {start}, never went {where}: `{source[start - 1].strip()}`"
+            f"- line {start}, never went {where}: `{_statement(source, start)}`"
         )
     return lines
 
@@ -81,13 +105,10 @@ def report(cases: list[dict]) -> str:
         branch=True,
         data_file=None,
         config_file=False,
-        include=[
-            str(path)
-            for path in (ROOT / "app" / "engine").glob("*.py")
-            if path.name not in NOT_RULES
-        ],
+        source=[str(ENGINE)],
+        omit=["*/__init__.py"],
     )
-    seen = _run(cases, measured)
+    seen, wrong = _run(cases, measured)
     files = _branches(measured)
 
     out = [
@@ -100,11 +121,17 @@ def report(cases: list[dict]) -> str:
         "not a measure of accuracy on its own: a branch can run without "
         "every value near its limit being tested, and only the statuses "
         "and caveats are asserted. A branch here is an `if` or loop "
-        "decision; choices made inside one line are not counted.",
+        "decision; choices made inside a single statement or expression "
+        "are not counted, however many lines it spans.",
         "",
         "Results below count only the programs each household states an "
-        "answer for. Branch figures count every run of the households, "
+        "answer for, and only where the engine gives that answer. Branch "
+        "figures count every run of the households, "
         "including programs a household says nothing about.",
+    ]
+    if wrong:
+        out += ["", "## Results that disagree with the hand check", "", *wrong]
+    out += [
         "",
         "## Results exercised",
         "",
