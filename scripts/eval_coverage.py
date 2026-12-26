@@ -18,8 +18,9 @@ import coverage
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "tests" / "eval_households.json"
-# Tables of figures and result bookkeeping hold no program rules.
-RULE_FILES = ["snap.py", "medicaid.py", "medicare.py", "eitc.py", "runner.py"]
+# Every engine module counts, so a new one can't be left out by
+# forgetting to list it. The tables of figures hold no rules.
+NOT_RULES = {"__init__.py", "thresholds.py"}
 
 
 def _run(cases: list[dict], measured: coverage.Coverage) -> dict:
@@ -37,6 +38,9 @@ def _run(cases: list[dict], measured: coverage.Coverage) -> dict:
                 as_of=date.fromisoformat(case["as_of"]),
             )
             for det in results:
+                # A result nobody wrote down was not checked by hand.
+                if det.program not in case["expected"]:
+                    continue
                 seen[det.program][det.status.value].append(case["name"])
         return seen
     finally:
@@ -54,7 +58,17 @@ def _branches(measured: coverage.Coverage) -> dict:
 def _missed_lines(path: str, data: dict) -> list[str]:
     source = (ROOT / path).read_text(encoding="utf-8").splitlines()
     lines = []
+    never_ran = set(data["missing_lines"])
+    reported = set()
     for start, end in sorted(data["missing_branches"]):
+        if start in never_ran:
+            if start not in reported:
+                reported.add(start)
+                lines.append(
+                    f"- line {start}, never reached: "
+                    f"`{source[start - 1].strip()}`"
+                )
+            continue
         where = f"to line {end}" if end > 0 else "out of the function"
         lines.append(
             f"- line {start}, never went {where}: `{source[start - 1].strip()}`"
@@ -67,7 +81,11 @@ def report(cases: list[dict]) -> str:
         branch=True,
         data_file=None,
         config_file=False,
-        include=[str(ROOT / "app" / "engine" / name) for name in RULE_FILES],
+        include=[
+            str(path)
+            for path in (ROOT / "app" / "engine").glob("*.py")
+            if path.name not in NOT_RULES
+        ],
     )
     seen = _run(cases, measured)
     files = _branches(measured)
@@ -84,6 +102,10 @@ def report(cases: list[dict]) -> str:
         "and caveats are asserted. A branch here is an `if` or loop "
         "decision; choices made inside one line are not counted.",
         "",
+        "Results below count only the programs each household states an "
+        "answer for. Branch figures count every run of the households, "
+        "including programs a household says nothing about.",
+        "",
         "## Results exercised",
         "",
         "| Program | Status | Households |",
@@ -93,17 +115,22 @@ def report(cases: list[dict]) -> str:
         for status, names in sorted(seen[program].items()):
             out.append(f"| {program} | {status} | {len(names)} |")
 
-    out += ["", "## Rule branches", "", "| File | Taken |", "|---|---|"]
+    out += ["", "## Rule branches", ""]
+    out += ["| File | Function | Taken |", "|---|---|---|"]
     taken = total = 0
     for path, data in sorted(files.items()):
-        summary = data["summary"]
-        taken += summary["covered_branches"]
-        total += summary["num_branches"]
-        out.append(
-            f"| {path} | {summary['covered_branches']} of "
-            f"{summary['num_branches']} |"
-        )
-    out.append(f"| **All** | {taken} of {total} |")
+        taken += data["summary"]["covered_branches"]
+        total += data["summary"]["num_branches"]
+        # By function, because one file can hold several programs.
+        for name, function in data["functions"].items():
+            summary = function["summary"]
+            if summary["num_branches"]:
+                out.append(
+                    f"| {path} | {name or '(top level)'} | "
+                    f"{summary['covered_branches']} of "
+                    f"{summary['num_branches']} |"
+                )
+    out.append(f"| **All** | | {taken} of {total} |")
 
     out += ["", "## Branches no household takes"]
     for path, data in sorted(files.items()):

@@ -31,8 +31,10 @@ jobs:
           uv run pytest -q
           tests/test_validity_windows.py::test_no_threshold_set_expires_within_45_days
       - name: Report what the eval households exercise
+        if: ${{ !cancelled() }}
         run: uv run python -m scripts.eval_coverage --out eval-coverage.md
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: eval-coverage
           path: eval-coverage.md
