@@ -1,0 +1,56 @@
+{#def fields, values, errors, states, summary, rules, prior_narrative, profile_json, round_num, show_more=False #}
+{# Between Confirm and Results (E1-T4): what was understood, editable.
+   Submitting it screens exactly what the form says, with no intake
+   model in the path. #}
+<div id="read-back" class="card bg-base-100 shadow-lg border border-base-300/60">
+  <div class="card-body">
+    <h2 class="font-semibold text-lg">Here is what we understood</h2>
+    <ul class="list-disc ml-5 text-sm">
+      {% for line in summary %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+    <p class="text-sm opacity-70">
+      Change anything that is wrong, then continue.
+    </p>
+    {% if errors %}
+    <div role="alert" class="alert alert-error text-sm">
+      <div>
+        <p class="font-semibold">Please check these:</p>
+        <ul class="list-disc ml-5">
+          {% for f in fields if f.name in errors %}
+          <li><a class="link" href="#f-{{ f.name }}">{{ f.label }}</a>: {{ errors[f.name] }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+    {% endif %}
+    <Form action="/screen/facts">
+      <input type="hidden" name="prior_narrative" value="{{ prior_narrative }}">
+      <input type="hidden" name="round_num" value="{{ round_num }}">
+      <input type="hidden" name="profile_json" value="{{ profile_json }}">
+      <HouseholdForm :fields="fields" :values="values" :errors="errors"
+                     :states="states" :show_more="show_more" />
+      <details class="mt-3">
+        <summary class="cursor-pointer text-sm font-medium">
+          How each program counts your household
+        </summary>
+        <ul class="text-sm mt-2 space-y-2">
+          {% for program, text, source in rules %}
+          <li>
+            <span class="font-medium">{{ program }}:</span> {{ text }}
+            <a class="link text-xs" href="{{ source }}" target="_blank"
+               rel="noopener">source<span class="sr-only"> for {{ program }}</span></a>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="text-xs opacity-70 mt-2">
+          This screener uses the one household number above for every
+          program. If these groups differ for you, confirm with each
+          office.
+        </p>
+      </details>
+      <div class="card-actions justify-end items-center mt-3">
+        <SubmitButton label="These are right: show my results" />
+      </div>
+    </Form>
+  </div>
+</div>

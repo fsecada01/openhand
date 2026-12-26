@@ -1,0 +1,226 @@
+"""The read-back step between Confirm and Results (E1-T4, E3-T1).
+
+Intake is mocked. A correction builds the profile from the form, with
+no intake model in the path.
+"""
+
+import html
+import json
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import check_count, household_form
+from app.main import app
+from app.routers import screen as screen_router
+from app.schemas import (
+    Explanation,
+    HouseholdProfile,
+    IntakeExtraction,
+    SupplementalFacts,
+)
+from tests.readback import confirm_facts, read_back_fields
+
+CASES = json.loads(
+    (Path(__file__).parent / "eval_households.json").read_text(encoding="utf-8")
+)["cases"]
+
+# Profile fields a person does not type into this form.
+NOT_ON_THE_FORM = {
+    "disability_diagnosis_match",  # derived from the story, not stated
+    "household_has_noncitizen_member",  # asked on Confirm (#5)
+}
+
+
+class _Seen:
+    def __init__(self):
+        self.intake = 0
+        self.profiles: list[HouseholdProfile] = []
+        self.counted = 0
+
+
+@pytest.fixture
+def seen(monkeypatch):
+    seen = _Seen()
+
+    def extract(narrative, **_):
+        seen.intake += 1
+        return IntakeExtraction(
+            state="OH",
+            household_size=3,
+            monthly_gross_income=24000,
+            num_children=2,
+        )
+
+    def explain(profile, determinations):
+        seen.profiles.append(profile)
+        return Explanation(intro="intro", sections=[], closing="")
+
+    def count(engine=None):
+        seen.counted += 1
+
+    monkeypatch.setattr(screen_router.intake, "extract", extract)
+    monkeypatch.setattr(
+        screen_router.supplemental_mod,
+        "extract_supplemental",
+        lambda n: SupplementalFacts(),
+    )
+    monkeypatch.setattr(screen_router.explain_mod, "explain", explain)
+    monkeypatch.setattr(
+        screen_router.resource_search, "search_for_gaps", lambda p, d: []
+    )
+    monkeypatch.setattr(check_count, "record_check", count)
+    return seen
+
+
+@pytest.fixture
+def client(seen):
+    with TestClient(app) as client:
+        yield client
+
+
+def _read_back(client, **data) -> str:
+    resp = client.post(
+        "/screen", data={"narrative": "help", "confirmed": "1", **data}
+    )
+    assert resp.status_code == 200
+    return resp.text
+
+
+def _text(markup: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split())
+
+
+# --- the step itself
+
+
+@pytest.mark.parametrize(
+    "data",
+    [{}, {"confirmed": "", "finalize": "1"}, {"confirmed": "", "round_num": 9}],
+)
+def test_it_comes_before_results_and_is_never_skipped(client, seen, data):
+    page = _read_back(client, **data)
+    assert 'id="read-back"' in page
+    assert "How to apply" not in page
+    assert not seen.profiles and not seen.counted
+
+
+def test_it_says_what_was_understood_with_units(client):
+    said = _text(_read_back(client))
+    assert "Household of 3 in OH." in said
+    assert "$24,000 per month before taxes" in said
+    assert "2 children under 19, ages not stated" in said
+    assert "per month" in said and "years" in said
+
+
+def test_each_program_says_who_it_counts_and_cites_it(client):
+    page = _read_back(client)
+    for source in (
+        "ecfr.gov/current/title-7/section-273.1",
+        "ecfr.gov/current/title-42/section-435.603",
+        "irs.gov/credits-deductions",
+        "ssa.gov/benefits/disability",
+    ):
+        assert source in page
+    assert "buy and prepare food together" in _text(page)
+
+
+def test_looks_right_gives_results_and_counts_one_check(client, seen):
+    page = _read_back(client, round_num=3)
+    resp = confirm_facts(client, page)
+    assert "How to apply" in resp.text
+    assert seen.counted == 1
+    assert seen.intake == 1
+    # The read-back spends no round of the conversation's budget.
+    assert 'name="round_num" value="4"' in resp.text
+
+
+# --- corrections
+
+
+def test_wrong_income_unit_is_corrected(client, seen):
+    page = _read_back(client)
+    confirm_facts(client, page, monthly_gross_income="2000")
+    assert seen.profiles[-1].monthly_gross_income == 2000
+    assert seen.intake == 1, "a correction must not go back to the model"
+
+
+def test_wrong_household_size_is_corrected(client, seen):
+    confirm_facts(client, _read_back(client), household_size="5")
+    assert seen.profiles[-1].household_size == 5
+
+
+def test_missing_ages_can_be_added(client, seen):
+    confirm_facts(client, _read_back(client), child_ages="4, 9")
+    assert seen.profiles[-1].child_ages == [4, 9]
+
+
+@pytest.mark.parametrize(
+    "changes,field",
+    [
+        ({"child_ages": "four"}, "child_ages"),
+        ({"household_size": "0"}, "household_size"),
+        ({"monthly_gross_income": ""}, "monthly_gross_income"),
+        ({"monthly_gross_income": "1e999"}, "monthly_gross_income"),
+        ({"monthly_earned_income": "30000"}, "monthly_earned_income"),
+        ({"num_children": "1", "child_ages": "4, 9"}, "num_children"),
+        ({"num_children": "7"}, "num_children"),
+        ({"state": "Ohio"}, "state"),
+    ],
+)
+def test_a_bad_value_is_explained_and_nothing_runs(
+    client, seen, changes, field
+):
+    resp = confirm_facts(client, _read_back(client), **changes)
+    assert resp.status_code == 200
+    assert resp.headers["HX-Retarget"] == "#read-back"
+    assert resp.headers["HX-Reswap"] == "outerHTML"
+    assert 'role="alert"' in resp.text
+    control = re.search(
+        rf"<(?:input|select)[^>]*name=\"{field}\"[^>]*>", resp.text
+    )
+    assert 'aria-invalid="true"' in control.group(0)
+    assert f'aria-describedby="err-{field}' in control.group(0)
+    for name, typed in changes.items():
+        if name != "state":
+            assert read_back_fields(resp.text)[name] == typed
+    assert not seen.profiles and not seen.counted
+
+
+def test_a_lost_profile_asks_to_start_over(client, seen):
+    resp = client.post("/screen/facts", data={"profile_json": "junk"})
+    assert resp.headers["X-OpenHand-Error"] == "1"
+    assert not seen.profiles
+
+
+# --- the component
+
+
+def test_every_control_has_a_label(client):
+    page = _read_back(client).split('id="read-back"', 1)[1]
+    controls = re.findall(r"<(?:input|select)\b[^>]*>", page)
+    for control in controls:
+        if 'type="hidden"' in control:
+            continue
+        found = re.search(r'\bid="([^"]+)"', control)
+        assert found, control
+        assert f'for="{found.group(1)}"' in page, control
+
+
+def test_every_profile_fact_is_on_the_form_or_accounted_for():
+    on_form = {f.name for f in household_form.FIELDS}
+    missing = set(HouseholdProfile.model_fields) - on_form - NOT_ON_THE_FORM
+    assert not missing, f"not on the form: {sorted(missing)}"
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_an_unchanged_form_gives_back_the_same_profile(case):
+    profile = HouseholdProfile(**case["profile"])
+    values = household_form.values(profile)
+    # A browser sends no key for an unticked box.
+    sent = {k: v for k, v in values.items() if v is not False}
+    built, errors = household_form.build(profile, sent)
+    assert not errors
+    assert built == profile

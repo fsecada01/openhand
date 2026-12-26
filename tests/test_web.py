@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import config
 from app.main import app
+from tests.readback import confirm_facts
 
 
 def _hidden_value(html: str, name: str) -> str | None:
@@ -213,6 +214,7 @@ def test_screen_end_here_with_complete_facts_shows_results(monkeypatch):
                 "finalize": "1",
             },
         )
+        resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     assert "SNAP" in resp.text
 
@@ -249,6 +251,7 @@ def test_screen_supplemental_extraction_failure_keeps_results(monkeypatch):
         resp = client.post(
             "/screen", data={"narrative": "help", "confirmed": "1"}
         )
+        resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     assert "SNAP" in resp.text
 
@@ -401,6 +404,7 @@ def test_screen_confirm_finalizes_at_round_limit(monkeypatch):
                 "round_num": screen_router.MAX_TOTAL_ROUNDS,
             },
         )
+        resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     assert "SNAP" in resp.text
 
@@ -480,6 +484,7 @@ def test_screen_soft_gather_limit_generates_results_without_confirm(
                 "round_num": screen_router.SOFT_GATHER_ROUNDS,
             },
         )
+        resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     assert "SNAP" in resp.text
     assert "did we" not in resp.text.lower()
@@ -520,6 +525,7 @@ def test_results_offers_feedback_form_within_round_budget(monkeypatch):
                 "confirmed": "1",
             },
         )
+        resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     assert "SNAP" in resp.text
     assert 'name="reported" value="1"' in resp.text
@@ -773,6 +779,7 @@ def test_screen_supplemental_facts_merge_affects_engine_result(monkeypatch):
         resp = client.post(
             "/screen", data={"narrative": "help", "confirmed": "1"}
         )
+        resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     assert "asset" in resp.text.lower()
 
@@ -805,6 +812,7 @@ def test_screen_explanation_failure_keeps_results(monkeypatch):
         resp = client.post(
             "/screen", data={"narrative": "help", "confirmed": "1"}
         )
+        resp = confirm_facts(client, resp.text)
     assert resp.status_code == 200
     assert "SNAP" in resp.text
     # the fallback intro contains an apostrophe, which autoescape

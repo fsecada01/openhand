@@ -52,11 +52,16 @@ flowchart LR
     A["🗣️ Plain-language<br/>narrative"] --> B["🤖 LLM intake<br/>(structured outputs)"]
     B -->|missing facts| Q["❓ One clarifying<br/>question"] --> A
     B --> C["📋 HouseholdProfile"]
-    C --> D["⚖️ Deterministic engine<br/>pure Python, cited thresholds,<br/><b>no LLM imports</b>"]
+    C --> R["👀 Read-back<br/>you check and correct it"]
+    R --> D["⚖️ Deterministic engine<br/>pure Python, cited thresholds,<br/><b>no LLM imports</b>"]
     D --> E["📑 Determinations"]
     E --> F["🤖 LLM explanation<br/>(forbidden from altering results)"]
     F --> G["💬 Plain-language answer<br/>+ apply links + sources"]
 ```
+
+Before any result, the web app shows what it understood, with units and
+how each program counts a household. Corrections are typed into a form
+and go straight to the engine, with no intake model in between.
 
 Three guardrails keep the part that has to be right, right:
 

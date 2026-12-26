@@ -1,0 +1,61 @@
+{#def fields, values, errors, states, show_more=False #}
+{# The household facts as labelled controls (E3-T1). It holds no
+   <form> of its own, so the read-back and a form-only page can wrap it.
+   Every control has a label; a hint or an error is tied to it with
+   aria-describedby. #}
+{% macro control(f) %}
+  {% set id = "f-" ~ f.name %}
+  {% set value = values.get(f.name, "") %}
+  {% set described = [] %}
+  {% if errors.get(f.name) %}{% set _ = described.append("err-" ~ f.name) %}{% endif %}
+  {% if f.hint %}{% set _ = described.append("hint-" ~ f.name) %}{% endif %}
+  {% set aria %}{% if errors.get(f.name) %}aria-invalid="true" {% endif %}{% if described %}aria-describedby="{{ described | join(' ') }}"{% endif %}{% endset %}
+  <div class="form-control">
+    {% if f.kind == "flag" %}
+    <label class="flex items-center gap-2 text-sm cursor-pointer" for="{{ id }}">
+      <input type="checkbox" class="checkbox checkbox-sm" id="{{ id }}"
+             name="{{ f.name }}" value="on" {{ aria | safe }}
+             {{ "checked" if value }}>
+      {{ f.label }}
+    </label>
+    {% else %}
+    <label class="text-sm font-medium" for="{{ id }}">{{ f.label }}</label>
+    {% if f.kind in ("state", "choice", "tristate") %}
+    <select class="select select-bordered select-sm w-full" id="{{ id }}"
+            name="{{ f.name }}" {{ aria | safe }}>
+      {% if f.kind == "state" %}
+        {% for code in states %}
+        <option value="{{ code }}" {{ "selected" if code == value }}>{{ code }}</option>
+        {% endfor %}
+      {% else %}
+        {% for option, text in f.options %}
+        <option value="{{ option }}" {{ "selected" if option == value }}>{{ text }}</option>
+        {% endfor %}
+      {% endif %}
+    </select>
+    {% else %}
+    <input class="input input-bordered input-sm w-full" id="{{ id }}"
+           type="text" name="{{ f.name }}" value="{{ value }}" {{ aria | safe }}
+           inputmode="{{ 'decimal' if f.kind == 'money' else 'numeric' }}"
+           {{ "required" if f.required }} autocomplete="off">
+    {% endif %}
+    {% endif %}
+    {% if f.hint %}
+    <span class="block text-xs opacity-70" id="hint-{{ f.name }}">{{ f.hint }}</span>
+    {% endif %}
+    {% if errors.get(f.name) %}
+    <span class="block text-xs text-error" id="err-{{ f.name }}">{{ errors[f.name] }}</span>
+    {% endif %}
+  </div>
+{% endmacro %}
+<div class="grid sm:grid-cols-2 gap-3">
+  {% for f in fields if f.main %}{{ control(f) }}{% endfor %}
+</div>
+<details class="mt-3" {{ "open" if show_more }}>
+  <summary class="cursor-pointer text-sm font-medium">
+    More facts that can change results
+  </summary>
+  <div class="grid sm:grid-cols-2 gap-3 mt-3">
+    {% for f in fields if not f.main %}{{ control(f) }}{% endfor %}
+  </div>
+</details>

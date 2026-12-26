@@ -162,3 +162,11 @@ def _screen_path(profile: HouseholdProfile) -> Determination | None:
         return _det(Status.undetermined, reasons, Coverage((_PATH,)))
 
     return None
+
+
+# Who this program counts as the household, shown at read-back.
+HOUSEHOLD = (
+    "Medicare through disability",
+    ("Looks at the person with the disability, not at household size."),
+    "https://www.ssa.gov/benefits/disability/",
+)
