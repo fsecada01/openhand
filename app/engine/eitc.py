@@ -5,7 +5,12 @@ the tax year whose return the household will file next.
 """
 
 from app.engine import thresholds as t
-from app.engine.coverage import Coverage, coverage_of, with_coverage
+from app.engine.coverage import (
+    Coverage,
+    coverage_of,
+    income_left_out,
+    with_coverage,
+)
 from app.schemas import (
     Determination,
     FilingStatus,
@@ -36,10 +41,7 @@ _WHICH_AGE = (
     "Your age (we couldn't tell which age is yours, and it matters "
     "without children)"
 )
-_TOTAL = (
-    "Your yearly income against the IRS limit for your number of "
-    "children and filing status"
-)
+_TOTAL = "Your yearly income against the IRS limit for your number of children"
 _AMOUNT = "An estimate of the credit amount"
 _CHILD_TESTS = (
     "Each child's relationship, residency and age tests, including "
@@ -218,11 +220,11 @@ def _screen_on_earned(
                 "The EITC requires income from work (a job or "
                 "self-employment) during the tax year.",
             ],
-            Coverage((_WORK,)),
+            Coverage((_WORK,), income_left_out(profile)),
         )
 
     kids = min(profile.num_children, 3)
-    checked = Coverage((_WORK,))
+    checked = Coverage((_WORK,), income_left_out(profile))
     if profile.annual_investment_income is None:
         checked = checked.plus(not_modeled=(_NO_INVESTMENT,))
     else:
@@ -275,7 +277,10 @@ def _screen_on_earned(
     # The credit phases out on AGI or earned income, whichever is
     # larger (26 U.S.C. 32(a)(2)(B)), so the limit applies to both.
     phaseout_income = max(annual, annual_earned)
-    checked = checked.plus((_TOTAL,))
+    filing = (
+        "married filing jointly" if is_mfj else "someone not filing jointly"
+    )
+    checked = checked.plus((f"{_TOTAL}, as {filing}",))
     if phaseout_income > limit:
         return _det(
             year,
