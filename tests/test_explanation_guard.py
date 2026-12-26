@@ -2,6 +2,7 @@
 explanation here is made up; nothing calls a live model."""
 
 import logging
+import re
 from datetime import date
 from unittest.mock import MagicMock
 
@@ -271,3 +272,102 @@ def test_the_api_returns_no_explanation_when_rejected(monkeypatch):
     body = resp.json()
     assert body["explanation"] is None
     assert body["determinations"]
+
+
+# --- from proctor's review ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "There is no doubt you qualify.",
+        "There's no question you are eligible.",
+        "Not only do you qualify, so do your kids.",
+        "Not just that, you qualify.",
+    ],
+)
+def test_a_nearby_negation_that_does_not_deny_is_still_a_claim(line):
+    assert "eligibility_claim" in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Find out what you qualify for.",
+        "See which programs you qualify for.",
+        "Do you qualify?",
+        "Does your family qualify?",
+        "Apply to see if you or your children qualify.",
+        "Ask whether you and your kids are eligible.",
+        "This is no guarantee.",
+        "Nothing is guaranteed.",
+        "We can't say for sure that you qualify.",
+        "Only the office can decide that you are eligible.",
+    ],
+)
+def test_wording_that_claims_nothing_is_allowed(line):
+    assert _problems(line) == set()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Your rent is $900 and 2 kids live with you.",
+        "You pay $900 to 1 landlord.",
+        "You pay $900 in rent.",
+        "You bring in $2,000 and 3 people live there.",
+    ],
+)
+def test_a_count_after_a_dollar_figure_is_not_money(line):
+    assert "dollar_figure" not in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "You could get as much as $2,000.",
+        "SNAP could give you $2,000 a month.",
+        "The program may pay you up to $900.",
+        "That is a benefit of $2,000.",
+        "That means $2,000 in benefits.",
+        "You might see 5,000/month.",
+        "It comes to 5,000 monthly.",
+    ],
+)
+def test_more_ways_of_making_up_a_benefit_are_rejected(line):
+    assert "dollar_figure" in _problems(line)
+
+
+def _two_reading_eitc():
+    owner = HouseholdProfile(
+        state="OH",
+        household_size=1,
+        monthly_gross_income=1_500,
+        is_self_employed=True,
+        monthly_gross_receipts=500,
+    )
+    return owner, evaluate(owner, as_of=date(2026, 12, 1))
+
+
+def test_either_credit_of_a_two_reading_result_may_be_quoted():
+    owner, results = _two_reading_eitc()
+    eitc = next(d for d in results if d.program == "eitc")
+    amounts = re.findall(r"about (\$[\d,]+)", " ".join(eitc.reasons))
+    assert len(set(amounts)) == 2
+    for amount in amounts:
+        said = Explanation(
+            intro=f"You could get about {amount}.",
+            sections=[
+                ExplanationSection(heading=d.program_name, points=["Apply."])
+                for d in results
+            ],
+            closing="",
+        )
+        assert guard.problems(said, results, owner) == []
+
+
+def test_an_acronym_in_brackets_will_do_as_a_heading():
+    names = [d.program_name for d in RESULTS]
+    names = ["EITC" if "(EITC)" in n else n for n in names]
+    assert "EITC" in names
+    assert _problems(headings=names) == set()

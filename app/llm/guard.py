@@ -39,23 +39,50 @@ _NUMBER = r"\d[\d,]*(?:\.\d+)?"
 _SCALED = rf"({_NUMBER})(?:\s?(k|thousand|million)\b)?"
 # Money written with a sign, a word, a range or a period. Amounts
 # spelled out in words are not seen.
+_PERIOD = (
+    r"(?:\s+(?:a|per|each|every)\s+(?:week|month|year)"
+    r"|\s*/\s*(?:week|month|mo|year|yr)"
+    r"|\s+(?:weekly|monthly|yearly|annually))\b"
+)
+# The far end of a range has to look like money, or "$900 and 2 kids"
+# would name a figure.
+_RANGE_END = (
+    r"(\d[\d,]{2,}(?:\.\d+)?|\d[\d,]*(?:\.\d+)?(?=\s?(?:k|thousand|million)\b))"
+    r"(?:\s?(k|thousand|million)\b)?"
+)
 _FIGURES = tuple(
     re.compile(pattern, re.I)
     for pattern in (
         rf"\$\s?{_SCALED}",
         rf"\busd\s?{_SCALED}",
         rf"{_SCALED}\s+(?:dollars|usd)\b",
-        rf"{_SCALED}\s+(?:a|per|each|every)\s+(?:week|month|year)\b",
-        rf"\$\s?{_NUMBER}\s*(?:to|and|-|\u2013)\s*{_SCALED}",
+        rf"{_SCALED}{_PERIOD}",
+        rf"\$\s?{_NUMBER}\s*(?:to|and|-|\u2013)\s*{_RANGE_END}",
     )
 )
 # "You could get $X" states a benefit, so X must be an estimated
 # benefit, not just any figure such as the person's income.
-_BENEFIT = re.compile(
-    rf"\b(?:could|can|may|might|will|would|'ll)\s+(?:get|receive)\s+"
-    rf"(?:up to\s+|about\s+|around\s+)?\$\s?{_SCALED}",
-    re.I,
+_YOU = r"(?:you|your\s+(?:family|household))"
+_HEDGE = (
+    r"(?:(?:up to|about|around|as much as|nearly|roughly|at least|"
+    r"a maximum of)\s+)?"
 )
+_BENEFITS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"(?:\b(?:could|can|may|might|will|would|'ll)\s+"
+        rf"(?:(?:get|receive)|(?:give|pay|send)\s+{_YOU}"
+        rf"|(?:offer|provide)(?:\s+{_YOU})?)\s+"
+        rf"|\b(?:gives|pays|sends)\s+{_YOU}\s+"
+        r"|\b(?:benefit|credit|help|aid|assistance)\s+(?:of|worth)\s+"
+        r"|\bas much as\s+)"
+        rf"{_HEDGE}\$\s?{_SCALED}",
+        rf"\$\s?{_SCALED}\s+(?:in|of)\s+(?:(?:food|cash|monthly|extra)\s+)?"
+        r"(?:benefits|help|aid|assistance)\b",
+    )
+)
+# How the engine writes a second estimate inside a reason.
+_ESTIMATE = re.compile(r"about \$[\d,]+")
 _SCALE = {"k": 1_000, "thousand": 1_000, "million": 1_000_000}
 # The profile's money fields; a count or an age is not a dollar figure.
 _MONEY = re.compile(r"^(monthly_|annual_|liquid_assets$)")
@@ -80,24 +107,37 @@ _CLAIMS = tuple(
         r"\bguarantee",
     )
 )
-# "The office decides if you qualify" asserts nothing.
+# "The office decides if you qualify" asserts nothing, and neither does
+# "see if you or your children qualify".
 _CONDITIONAL = re.compile(
     r"\b(?:if|whether|whether or not|unless|you think|when|once|after|"
-    r"before|until|how much)\s+$"
+    r"before|until|how much|decides? that|what|which(?:\s+(?:programs?|benefits?))?)\s+"
+    r"(?:(?:you|your\s+\w+)\s+(?:and|or)\s+)?$"
 )
-_NEGATED = re.compile(r"(?:\b(?:not|no|never|cannot)|n't)\b(?:\s+\w+){0,3}\s*$")
+# A negation that denies what follows. "No doubt you qualify" and "not
+# only do you qualify" deny nothing.
+_NEGATED = re.compile(
+    r"(?:(?:\bnot\b(?!\s+(?:only|just|merely))|n't\b|\bnever\b|"
+    r"\bcannot\b|\bno one\b|\bnobody\b|\bnothing\b)(?:\s+\w+){0,3}"
+    r"|\bno)\s*$"
+    # "We can't say for sure that you qualify."
+    r"|(?:n't|\bnot|\bcannot)\s+(?:say|know|tell|promise)\b[^,;:]*\bthat\s*$"
+)
+# "Do you qualify?" asks.
+_ASKING = re.compile(r"\b(?:do|does|will|would|can|could|might)\s+$")
 
 
 def _plain(text: str) -> str:
     return " ".join(text.replace("\u2019", "'").lower().split())
 
 
+def _split(text: str) -> list[str]:
+    """Sentences, each keeping its final mark."""
+    return [p for p in re.split(r"(?<=[.!?])\s+", _plain(text)) if p]
+
+
 def _sentences(text: str) -> list[str]:
-    return [
-        part.rstrip(".!?")
-        for part in re.split(r"(?<=[.!?])\s+", _plain(text))
-        if part
-    ]
+    return [part.rstrip(".!?") for part in _split(text)]
 
 
 def _amount(number: str, scale: str) -> float:
@@ -137,8 +177,34 @@ def _profile_figures(profile: HouseholdProfile) -> set[float]:
     }
 
 
+def _stated_benefits(line: str) -> set[float]:
+    """Figures `line` says someone could be paid."""
+    return {
+        _amount(*found)
+        for pattern in _BENEFITS
+        for found in pattern.findall(_plain(line))
+    }
+
+
+def _estimates(determinations: list[Determination]) -> set[float]:
+    """Every benefit amount the engine estimated, including the second
+    one a result with two readings gives in its reasons.
+    """
+    texts = []
+    for det in determinations:
+        if det.estimated_benefit:
+            texts.append(det.estimated_benefit)
+            texts.extend(
+                found
+                for reason in det.reasons
+                for found in _ESTIMATE.findall(reason)
+            )
+    return set().union(*map(_figures, texts))
+
+
 def _claims_eligibility(line: str, engine: set[str]) -> bool:
-    for sentence in _sentences(line):
+    for part in _split(line):
+        sentence = part.rstrip(".!?")
         # The engine's own sentence, repeated, is not the model's claim.
         if sentence in engine:
             continue
@@ -146,6 +212,8 @@ def _claims_eligibility(line: str, engine: set[str]) -> bool:
             for match in claim.finditer(sentence):
                 before = sentence[: match.start()]
                 if _CONDITIONAL.search(before) or _NEGATED.search(before):
+                    continue
+                if part.endswith("?") and _ASKING.search(before):
                     continue
                 return True
     return False
@@ -163,7 +231,12 @@ def _heading_problems(
     for det in determinations:
         full = _plain(det.program_name)
         base = full.split(" (")[0]
-        names.append({full, base} if short[base] == 1 else {full})
+        options = {full, base} if short[base] == 1 else {full}
+        # "EITC" for "Earned Income Tax Credit (EITC)".
+        acronym = re.search(r"\(([A-Z]{3,})\)", det.program_name)
+        if acronym:
+            options.add(acronym[1].lower())
+        names.append(options)
 
     headings = {_plain(s.heading).rstrip(":") for s in explanation.sections}
     found = set()
@@ -186,12 +259,9 @@ def problems(
 
     found = _heading_problems(explanation, determinations)
     allowed = _engine_figures(determinations) | _profile_figures(profile)
-    benefits = set().union(
-        *(_figures(d.estimated_benefit or "") for d in determinations)
-    )
     if any(
         _figures(line) - allowed
-        or {_amount(*m) for m in _BENEFIT.findall(line)} - benefits
+        or _stated_benefits(line) - _estimates(determinations)
         for line in lines
     ):
         found.add("dollar_figure")
