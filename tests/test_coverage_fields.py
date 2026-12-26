@@ -259,3 +259,72 @@ def test_the_lists_are_not_sent_to_the_explain_model(monkeypatch):
     content = sent["messages"][0]["content"]
     assert "not_modeled" not in content
     assert '"modeled"' not in content
+
+
+# --- from proctor's review ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # fails the gross test unless the household is elderly/disabled
+        dict(monthly_gross_income=3_500, monthly_housing_cost=2_000),
+        # fails the general savings limit, not the elderly one
+        dict(state="TN", liquid_assets=4_000, monthly_housing_cost=900),
+    ],
+)
+def test_snap_either_way_result_lists_what_the_other_reading_checked(
+    overrides,
+):
+    det = _result("snap", **overrides)
+    assert det.status.value == "possibly_eligible"
+    missed = _text(det.not_modeled)
+    assert "first income limit" not in missed
+    assert "already decides" not in missed
+    assert "income comes from a job" in missed
+    checked = _text(det.modeled)
+    assert "income and any costs you shared" in checked
+    assert "in case that's you" in checked
+
+
+@pytest.mark.parametrize("ages", [dict(adult_age=70), dict(adult_ages=[64])])
+def test_snap_does_not_say_you_didnt_say_after_an_age_of_60(ages):
+    det = _result("snap", household_size=1, **ages)
+    line = next(x for x in det.not_modeled if "60 or older" in x)
+    assert "you didn't say" not in line
+    assert "age you gave" in line
+
+
+def test_snap_only_names_costs_that_could_have_counted():
+    det = _result(
+        "snap", has_elderly_or_disabled=False, monthly_housing_cost=900
+    )
+    line = next(x for x in det.not_modeled if x.startswith("Costs you"))
+    assert "utilities" in line
+    assert "rent" not in line
+    assert "medical" not in line
+
+
+def test_snap_elderly_path_names_no_second_limit():
+    det = _result("snap", has_elderly_or_disabled=True)
+    assert "net income limit" in _text(det.modeled)
+    assert "second" not in _text(det.modeled)
+
+
+def test_medicaid_says_the_screener_did_not_compare_income():
+    det = _result("medicaid_adult", state="WI")
+    missed = _text(det.not_modeled)
+    assert "turn on it" not in missed
+    assert "doesn't check your state's adult income limits" in missed
+
+
+@pytest.mark.parametrize(
+    "overrides, words",
+    [
+        ({}, "as a single filer"),
+        (dict(filing_status="married_joint"), "as married filing jointly"),
+    ],
+)
+def test_eitc_names_the_filing_status_it_used(overrides, words):
+    det = _result("eitc", num_children=1, **overrides)
+    assert words in _text(det.modeled)

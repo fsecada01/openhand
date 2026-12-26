@@ -59,14 +59,21 @@ _NET = (
     "Your income after SNAP takes off some costs, against the second "
     "income limit"
 )
+_NET_ELDERLY = (
+    "Your income after SNAP takes off some costs, against the net income limit"
+)
 _IF_ELDERLY = (
-    "The rules for a home with someone 60 or older or disabled, in "
-    "case that's you"
+    "Your income and any costs you shared, under the rules for a home "
+    "with someone 60 or older or disabled, in case that's you"
 )
 _ELDERLY = "Whether anyone is 60 or older or has a disability"
 _NO_ELDERLY = (
     "Whether anyone is 60 or older or gets disability benefits (you "
     "didn't say, and it changes the rules)"
+)
+_AGE_NOT_USED = (
+    "Whether anyone is 60 or older or has a disability (this screen "
+    "needs that answered directly, and didn't use the age you gave)"
 )
 _SAVINGS = "Your cash and bank savings against your state's limit"
 _NO_SAVINGS = (
@@ -78,7 +85,6 @@ _GROSS_DECIDED = (
     "Rent, utility, child care and medical costs (they don't change the "
     "first income limit)"
 )
-_UNSHARED = "Costs you didn't share (rent, utilities, child care, or medical)"
 _NO_SPLIT = "How much of your income comes from a job (you didn't say)"
 _MEDICAL_LEFT_OUT = (
     "Medical costs (they only count for a member who is 60 or older or "
@@ -102,20 +108,27 @@ def _savings_coverage(profile: HouseholdProfile) -> Coverage:
 def _cost_coverage(profile: HouseholdProfile, elderly: bool) -> Coverage:
     """The costs that went into the net income estimate."""
     costs = [
-        (profile.monthly_housing_cost, "Your rent or mortgage"),
-        (profile.monthly_utility_cost, "Your utility costs"),
-        (profile.monthly_dependent_care_cost, "Your child or adult care costs"),
+        (profile.monthly_housing_cost, "Your rent or mortgage", "rent"),
+        (profile.monthly_utility_cost, "Your utility costs", "utilities"),
+        (
+            profile.monthly_dependent_care_cost,
+            "Your child or adult care costs",
+            "child or adult care",
+        ),
     ]
     if elderly:
         costs.append(
             (
                 profile.monthly_medical_expenses,
                 "Medical costs for a member who is 60 or older or disabled",
+                "medical",
             )
         )
-    shared = tuple(label for value, label in costs if value is not None)
-    unshared = len(shared) < len(costs)
-    missed = (_UNSHARED,) if unshared else ()
+    shared = tuple(label for value, label, _ in costs if value is not None)
+    unshared = [name for value, _, name in costs if value is None]
+    missed = (
+        (f"Costs you didn't share ({', '.join(unshared)})",) if unshared else ()
+    )
     if not elderly and profile.monthly_medical_expenses:
         missed += (_MEDICAL_LEFT_OUT,)
     return Coverage(shared, missed)
@@ -289,7 +302,9 @@ def _assess(
     )
     benefit = f"up to ${max_allotment}/month for {who}"
 
-    with_net = checked.plus((_NET,)).plus(*_cost_coverage(profile, elderly))
+    with_net = checked.plus((_NET_ELDERLY,)).plus(
+        *_cost_coverage(profile, elderly)
+    )
 
     # Households with an elderly (60+) or disabled member skip the
     # gross test and are judged on net income alone.
@@ -498,13 +513,35 @@ def _screen_known(
     )
 
 
-def _unasked(det: Determination) -> Determination:
+def _unasked(det: Determination, profile: HouseholdProfile) -> Determination:
     """A reading that took the elderly/disabled flag on assumption: it
     did not check it, and says so.
     """
-    checked = coverage_of(det).plus(not_modeled=(_NO_ELDERLY,))
+    ages = [profile.adult_age, *(profile.adult_ages or ())]
+    over_60 = any(age is not None and age >= 60 for age in ages)
+    checked = coverage_of(det).plus(
+        not_modeled=(_AGE_NOT_USED if over_60 else _NO_ELDERLY,)
+    )
     modeled = tuple(x for x in checked.modeled if x != _ELDERLY)
     return with_coverage(det, Coverage(modeled, checked.not_modeled))
+
+
+def _either_way(general: Coverage, elderly: Coverage) -> Coverage:
+    """Coverage when only the elderly/disabled reading leaves a chance.
+
+    What that reading checked holds only if the household has such a
+    member, so it is listed as one conditional check. The general
+    reading stopped early, but its "not checked because that already
+    decides it" notes no longer hold: the other reading went on.
+    """
+    missed = tuple(
+        x
+        for x in general.not_modeled
+        if x not in (_SAVINGS_DECIDED, _GROSS_DECIDED)
+    )
+    return Coverage(general.modeled, missed).plus(
+        (_IF_ELDERLY,), elderly.not_modeled
+    )
 
 
 def _screen_status(
@@ -536,10 +573,10 @@ def _screen_status(
     # first; that answer can only be firm when "yes" would not change
     # it. A firm "likely ineligible" from an unasked question is the
     # answer most likely to stop someone applying.
-    general = _unasked(_screen_known(profile, year, False))
+    general = _unasked(_screen_known(profile, year, False), profile)
     if general.status != Status.likely_ineligible:
         return general
-    elderly = _unasked(_screen_known(profile, year, True))
+    elderly = _unasked(_screen_known(profile, year, True), profile)
     if elderly.status == Status.likely_ineligible:
         # Both readings are firm-ineligible, so the "no" stands — but
         # the ground it states has to bind. The general reading's
@@ -608,9 +645,7 @@ def _screen_status(
         year,
         Status.possibly_eligible,
         [*base_reasons, note],
-        # The elderly reading's extra checks apply only if the household
-        # has such a member, so don't list them as checks of this one.
-        coverage_of(general).plus((_IF_ELDERLY,)),
+        _either_way(coverage_of(general), coverage_of(elderly)),
         elderly.estimated_benefit,
     )
 

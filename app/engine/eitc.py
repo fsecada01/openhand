@@ -36,10 +36,7 @@ _WHICH_AGE = (
     "Your age (we couldn't tell which age is yours, and it matters "
     "without children)"
 )
-_TOTAL = (
-    "Your yearly income against the IRS limit for your number of "
-    "children and filing status"
-)
+_TOTAL = "Your yearly income against the IRS limit for your number of children"
 _AMOUNT = "An estimate of the credit amount"
 _CHILD_TESTS = (
     "Each child's relationship, residency and age tests, including "
@@ -275,7 +272,8 @@ def _screen_on_earned(
     # The credit phases out on AGI or earned income, whichever is
     # larger (26 U.S.C. 32(a)(2)(B)), so the limit applies to both.
     phaseout_income = max(annual, annual_earned)
-    checked = checked.plus((_TOTAL,))
+    filing = "married filing jointly" if is_mfj else "a single filer"
+    checked = checked.plus((f"{_TOTAL}, as {filing}",))
     if phaseout_income > limit:
         return _det(
             year,

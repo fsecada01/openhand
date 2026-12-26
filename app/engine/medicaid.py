@@ -59,7 +59,9 @@ _ADULT_INCOME = (
     "Your household size and monthly income against the income limit "
     "(138% of the poverty line)"
 )
-_NO_INCOME = "Your income (your state's adult rules don't turn on it here)"
+_NO_INCOME = (
+    "Your income (this screener doesn't check your state's adult income limits)"
+)
 _CHILD_INCOME = (
     "Your household size and monthly income against the usual Medicaid "
     "and CHIP limits across states"
