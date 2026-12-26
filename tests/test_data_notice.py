@@ -45,6 +45,23 @@ def test_notice_links_to_the_about_section():
     assert 'id="your-data"' in client.get("/about").text
 
 
+def test_the_link_does_not_throw_away_what_was_typed():
+    link = re.search(r"<a[^>]*/about#your-data[^>]*>.*?</a>", _notice(), re.S)
+    assert 'target="_blank"' in link.group(0)
+    assert 'rel="noopener"' in link.group(0)
+    assert "new tab" in _text(link.group(0))
+
+
+def test_no_page_claims_nobody_keeps_the_text():
+    # The provider does keep it for a while, so "nothing is kept" has
+    # to say who is keeping nothing.
+    for path in ("/", "/about"):
+        said = html.unescape(client.get(path).text)
+        for claim in re.finditer("nothing about you", said):
+            before = said[max(0, claim.start() - 30) : claim.start()]
+            assert "OpenHand" in before, (path, before)
+
+
 def test_about_and_the_notice_state_the_same_retention_terms():
     def terms(markup: str) -> str:
         said = _text(markup)
