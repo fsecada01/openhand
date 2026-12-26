@@ -52,7 +52,12 @@ def explain(
 ) -> Explanation:
     payload = {
         "household": profile.model_dump(mode="json"),
-        "determinations": [d.model_dump(mode="json") for d in determinations],
+        # The coverage lists are shown to the person as written by the
+        # engine; the model has nothing to add to them.
+        "determinations": [
+            d.model_dump(mode="json", exclude={"modeled", "not_modeled"})
+            for d in determinations
+        ],
     }
     client = get_client()
     with log_api_call(

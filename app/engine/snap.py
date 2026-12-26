@@ -27,6 +27,7 @@ self-employed.
 from typing import NamedTuple
 
 from app.engine import thresholds as t
+from app.engine.coverage import Coverage, coverage_of, with_coverage
 from app.schemas import (
     CHILD_AGE_LIMIT,
     Caveat,
@@ -39,14 +40,91 @@ APPLY_URL = "https://www.fns.usda.gov/snap/state-directory"
 PROGRAM_NAME = "SNAP (food assistance)"
 SOURCE_URL = t.SNAP_YEARS[t.SNAP_ACTIVE_YEAR].source_url
 
+META = Coverage(
+    not_modeled=(
+        "Immigration status",
+        "Rules for students",
+        "Who buys and cooks food together",
+        "Your state's standard utility amount (only costs you share count)",
+        "Child support you pay",
+        "Higher income limits that some states use",
+        "Penalties, strikes and other disqualifications",
+        "The proof and interview the office will ask for",
+        "Hours you work, and areas where the 3-month work rule is waived",
+    )
+)
+_SIZE = "How many people are in your household"
+_GROSS = "Your monthly income before taxes against the gross income limit"
+_NET = (
+    "An estimate of your income after SNAP's deductions against the net "
+    "income limit"
+)
+_ELDERLY = "Whether anyone is 60 or older or has a disability"
+_NO_ELDERLY = (
+    "Whether anyone is 60 or older or gets disability benefits (you "
+    "didn't say, and it changes the rules)"
+)
+_SAVINGS = "Your cash and bank savings against your state's limit"
+_NO_SAVINGS = (
+    "Your savings (your state has a limit, and you didn't share a balance)"
+)
+_OTHER_SAVINGS = "Savings or property limits your state may set"
+_SAVINGS_DECIDED = "Your income (the savings limit already decides this result)"
+_GROSS_DECIDED = (
+    "Rent, utility, child care and medical costs (they don't change the "
+    "first income limit)"
+)
+_UNSHARED = "Costs you didn't share (rent, utilities, child care, or medical)"
+_NO_SPLIT = "How much of your income comes from a job (you didn't say)"
+_MEDICAL_LEFT_OUT = (
+    "Medical costs (they only count for a member who is 60 or older or "
+    "disabled)"
+)
+_WORK_RULE = "Whether SNAP's 3-month work rule may apply"
+_NO_TABLES = (
+    "Anything about your household, because this screener has no Alaska "
+    "or Hawaii SNAP tables yet"
+)
+
+
+def _savings_coverage(profile: HouseholdProfile) -> Coverage:
+    if profile.state not in t.SNAP_ASSET_TEST_STATES:
+        return Coverage(not_modeled=(_OTHER_SAVINGS,))
+    if profile.liquid_assets is None:
+        return Coverage(not_modeled=(_NO_SAVINGS,))
+    return Coverage((_SAVINGS,))
+
+
+def _cost_coverage(profile: HouseholdProfile, elderly: bool) -> Coverage:
+    """The costs that went into the net income estimate."""
+    costs = [
+        (profile.monthly_housing_cost, "Your rent or mortgage"),
+        (profile.monthly_utility_cost, "Your utility costs"),
+        (profile.monthly_dependent_care_cost, "Your child or adult care costs"),
+    ]
+    if elderly:
+        costs.append(
+            (
+                profile.monthly_medical_expenses,
+                "Medical costs for a member who is 60 or older or disabled",
+            )
+        )
+    shared = tuple(label for value, label in costs if value is not None)
+    unshared = len(shared) < len(costs)
+    missed = (_UNSHARED,) if unshared else ()
+    if not elderly and profile.monthly_medical_expenses:
+        missed += (_MEDICAL_LEFT_OUT,)
+    return Coverage(shared, missed)
+
 
 def _screen_det(
     year: t.SnapYear,
     status: Status,
     reasons: list[str],
+    coverage: Coverage,
     benefit: str | None = None,
 ) -> Determination:
-    return Determination(
+    det = Determination(
         program="snap",
         program_name=PROGRAM_NAME,
         status=status,
@@ -56,6 +134,7 @@ def _screen_det(
         data_vintage=year.vintage,
         source_url=year.source_url,
     )
+    return with_coverage(det, coverage)
 
 
 def _people(size: int) -> str:
@@ -158,8 +237,12 @@ def _assess(
     Returns the determination and the estimated net income.
     """
 
-    def _det(status, reasons, benefit=None):
-        return _screen_det(year, status, reasons, benefit)
+    checked = META.plus(*_savings_coverage(profile)).plus((_SIZE,))
+
+    def _det(status, reasons, benefit=None, coverage=None):
+        if coverage is None:
+            coverage = checked
+        return _screen_det(year, status, reasons, coverage, benefit)
 
     size = profile.household_size
     who = _people(size)
@@ -201,9 +284,12 @@ def _assess(
     )
     benefit = f"up to ${max_allotment}/month for {who}"
 
+    with_net = checked.plus((_NET,)).plus(*_cost_coverage(profile, elderly))
+
     # Households with an elderly (60+) or disabled member skip the
     # gross test and are judged on net income alone.
     if elderly:
+        checked = with_net.plus((_ELDERLY,))
         net_text, limit_text = _money_pair(est_net, net_limit)
         if est_net <= net_limit:
             return (
@@ -264,6 +350,7 @@ def _assess(
         )
 
     income_text, gross_text = _money_pair(income, gross_limit)
+    checked = checked.plus((_GROSS,))
     if income > gross_limit:
         return (
             _det(
@@ -273,10 +360,12 @@ def _assess(
                     f"{gross_text} gross limit (130% of poverty) for "
                     f"{who}.",
                 ],
+                coverage=checked.plus(not_modeled=(_GROSS_DECIDED,)),
             ),
             est_net,
         )
 
+    checked = checked.plus((_NET,)).plus(*_cost_coverage(profile, elderly))
     net_text, limit_text = _money_pair(est_net, net_limit)
     if est_net <= net_limit:
         return (
@@ -348,12 +437,14 @@ def _screen_known(
                 f"${profile.liquid_assets:,.0f} are above the "
                 f"${asset_limit:,} limit for this household.",
             ],
+            META.plus((_SAVINGS,), (_SAVINGS_DECIDED,)),
         )
 
     basis = _income_basis(profile)
     det, est_net = _assess(profile, year, elderly, basis.income, basis.earned)
     if not basis.earned_assumed:
         return det
+    det = with_coverage(det, coverage_of(det).plus(not_modeled=(_NO_SPLIT,)))
 
     # No earned-income figure was stated, so `earned` above assumed all
     # of it is earned. The opposite assumption (none of it is, apart
@@ -397,8 +488,18 @@ def _screen_known(
             f"is {limit_text}/month.",
             "Tell us how much of it is from work to firm this up.",
         ],
+        coverage_of(det),
         det.estimated_benefit or det_none.estimated_benefit,
     )
+
+
+def _unasked(det: Determination) -> Determination:
+    """A reading that took the elderly/disabled flag on assumption: it
+    did not check it, and says so.
+    """
+    checked = coverage_of(det).plus(not_modeled=(_NO_ELDERLY,))
+    modeled = tuple(x for x in checked.modeled if x != _ELDERLY)
+    return with_coverage(det, Coverage(modeled, checked.not_modeled))
 
 
 def _screen_status(
@@ -419,6 +520,7 @@ def _screen_status(
                 "that this screener does not include yet. Your state "
                 "SNAP office can check for you."
             ],
+            Coverage(not_modeled=(_NO_TABLES,)),
         )
 
     flag = profile.snap_elderly_or_disabled
@@ -429,10 +531,10 @@ def _screen_status(
     # first; that answer can only be firm when "yes" would not change
     # it. A firm "likely ineligible" from an unasked question is the
     # answer most likely to stop someone applying.
-    general = _screen_known(profile, year, False)
+    general = _unasked(_screen_known(profile, year, False))
     if general.status != Status.likely_ineligible:
         return general
-    elderly = _screen_known(profile, year, True)
+    elderly = _unasked(_screen_known(profile, year, True))
     if elderly.status == Status.likely_ineligible:
         # Both readings are firm-ineligible, so the "no" stands — but
         # the ground it states has to bind. The general reading's
@@ -501,6 +603,11 @@ def _screen_status(
         year,
         Status.possibly_eligible,
         [*base_reasons, note],
+        # Both readings ran: the elderly one is the fuller check.
+        Coverage(
+            coverage_of(general).plus(coverage_of(elderly).modeled).modeled,
+            coverage_of(elderly).not_modeled,
+        ),
         elderly.estimated_benefit,
     )
 
@@ -633,6 +740,7 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
     """
     det = _screen_status(profile, year)
     if det.status in (Status.likely_eligible, Status.possibly_eligible):
+        det = with_coverage(det, coverage_of(det).plus((_WORK_RULE,)))
         caveat = time_limit_caveat(profile)
         if caveat is not None:
             return det.model_copy(update={"caveats": [*det.caveats, caveat]})

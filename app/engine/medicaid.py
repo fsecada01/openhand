@@ -8,6 +8,7 @@ state-specific — results between bands report possibly_eligible.
 """
 
 from app.engine import thresholds as t
+from app.engine.coverage import Coverage, with_coverage
 from app.schemas import Determination, HouseholdProfile, Status
 
 APPLY_URL = "https://www.healthcare.gov/medicaid-chip/"
@@ -19,6 +20,53 @@ SOURCE_URL = (
 ADULT = ("medicaid_adult", "Medicaid (adults)")
 CHILDREN = ("medicaid_chip_children", "Medicaid/CHIP (children)")
 PREGNANT = ("medicaid_pregnant", "Medicaid (pregnancy)")
+
+_IMMIGRATION = "Immigration status"
+_TAX_HOUSEHOLD = "Who counts in your tax household"
+META = {
+    ADULT[0]: Coverage(
+        not_modeled=(
+            _IMMIGRATION,
+            "Your age (people 65 and older follow other rules)",
+            "Disability, Medicare-related and long-term care paths",
+            "Savings or property",
+            "Health coverage you have now",
+            _TAX_HOUSEHOLD,
+            "New work rules for some adults, due to start in 2027",
+        )
+    ),
+    CHILDREN[0]: Coverage(
+        not_modeled=(
+            "Your state's exact income limit",
+            "Each child's age",
+            _IMMIGRATION,
+            "Health coverage the children have now",
+            _TAX_HOUSEHOLD,
+        )
+    ),
+    PREGNANT[0]: Coverage(
+        not_modeled=(
+            "Counting the baby in your household size",
+            "Your state's exact income limit",
+            _IMMIGRATION,
+            "Coverage after the birth",
+            "Health coverage you have now",
+        )
+    ),
+}
+_EXPANDED = "Whether your state has expanded Medicaid to adults"
+_ADULT_INCOME = (
+    "Your household size and monthly income against the 138% of poverty limit"
+)
+_NO_INCOME = "Your income (your state's adult rules don't turn on it here)"
+_CHILD_INCOME = (
+    "Your household size and monthly income against national Medicaid "
+    "and CHIP ranges"
+)
+_PREGNANT_INCOME = (
+    "Your household size and monthly income against national pregnancy "
+    "Medicaid ranges"
+)
 
 
 def _children_apply(profile: HouseholdProfile) -> bool:
@@ -43,8 +91,8 @@ def applicable_programs(profile: HouseholdProfile) -> list[tuple[str, str]]:
     return programs
 
 
-def _det(program, name, status, reasons):
-    return Determination(
+def _det(program, name, status, reasons, modeled, not_modeled=()):
+    det = Determination(
         program=program,
         program_name=name,
         status=status,
@@ -53,6 +101,7 @@ def _det(program, name, status, reasons):
         data_vintage=t.MEDICAID_DATA_VINTAGE,
         source_url=SOURCE_URL,
     )
+    return with_coverage(det, META[program].plus(modeled, not_modeled))
 
 
 def screen_adult(profile: HouseholdProfile) -> Determination:
@@ -84,6 +133,8 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
             *ADULT,
             Status.undetermined,
             reasons,
+            (_EXPANDED,),
+            (_NO_INCOME,),
         )
 
     if income <= limit:
@@ -96,6 +147,7 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
                 f"expansion limit (${limit:,.0f}/month) for "
                 f"{profile.household_size} people in {profile.state}.",
             ],
+            (_EXPANDED, _ADULT_INCOME),
         )
 
     return _det(
@@ -108,6 +160,7 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
             "You may still qualify for subsidized Marketplace "
             "coverage at healthcare.gov.",
         ],
+        (_EXPANDED, _ADULT_INCOME),
     )
 
 
@@ -145,6 +198,7 @@ def screen_children(profile: HouseholdProfile) -> Determination | None:
         *CHILDREN,
         status,
         reasons,
+        (_CHILD_INCOME,),
     )
 
 
@@ -179,4 +233,5 @@ def screen_pregnant(profile: HouseholdProfile) -> Determination | None:
         *PREGNANT,
         status,
         reasons,
+        (_PREGNANT_INCOME,),
     )

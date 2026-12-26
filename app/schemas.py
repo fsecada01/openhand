@@ -902,6 +902,9 @@ class Determination(BaseModel):
     status: Status
     reasons: list[str]
     estimated_benefit: str | None = None
+    # What this result checked and what it did not (app.engine.coverage).
+    modeled: list[str] = Field(default_factory=list)
+    not_modeled: list[str] = Field(default_factory=list)
     apply_url: str
     data_vintage: str
     source_url: str
