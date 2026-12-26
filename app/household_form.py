@@ -6,6 +6,7 @@ what the engine screens.
 """
 
 import math
+import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
@@ -42,6 +43,7 @@ def _money(name, label, hint="dollars per month", **extra) -> Field:
 
 YES_NO = (("", "Not stated"), ("yes", "Yes"), ("no", "No"))
 ELDERLY_AGE = 60
+_THOUSANDS = re.compile(r"\d{1,3}(,\d{3})+(\.\d*)?")
 
 RECEIPTS_QUESTION = (
     "Does your total above already include this? If not, change the "
@@ -246,8 +248,12 @@ def _read(field: Field, raw: str):
             raise ValueError("Choose one of the listed answers.")
         return raw
     if field.kind == "money":
+        text = raw.replace("$", "").strip()
         try:
-            amount = float(raw.replace(",", "").replace("$", ""))
+            # "2000,00" must not be read as two hundred thousand.
+            if "," in text and not _THOUSANDS.fullmatch(text):
+                raise ValueError
+            amount = float(text.replace(",", ""))
         except ValueError:
             raise ValueError("Enter an amount in numbers.") from None
         if not math.isfinite(amount) or amount < 0:
@@ -379,23 +385,39 @@ def _unsettled_elderly(
         newly = facts.get("has_disability") and not base.has_disability
         if newly and sent.get("disability_checked") != "no":
             return DISABILITY_QUESTION
-    if flag and sent.get("elderly_checked") != "yes":
-        was = {
-            "adult_age": base.adult_age,
-            "adult_ages": base.adult_ages,
-        }
-        if _shows_why(was, base.has_disability) and not _shows_why(
-            facts, facts.get("has_disability") or facts.get("receives_ssdi")
-        ):
-            return ELDERLY_QUESTION
+    if (
+        flag
+        and sent.get("elderly_checked") != "yes"
+        and _shows_why(base.model_dump())
+        and not _shows_why(facts)
+    ):
+        return ELDERLY_QUESTION
     return None
 
 
-def _shows_why(ages: Mapping, disability) -> bool:
+def _shows_why(facts: Mapping) -> bool:
     """True when these answers give a reason for a Yes."""
-    return bool(disability) or any(
-        a is not None and a >= ELDERLY_AGE for a in _ages(ages)
-    )
+    return any(
+        facts.get(name)
+        for name in ("has_disability", "receives_ssdi", "has_als_or_esrd")
+    ) or any(a is not None and a >= ELDERLY_AGE for a in _ages(facts))
+
+
+def _as_screened(base: HouseholdProfile, facts: Mapping) -> Mapping:
+    """`facts` with the adults list as it will be screened: a corrected
+    "Your age" also takes its old place there.
+    """
+    changed = {
+        name: value
+        for name, value in facts.items()
+        if value is not None and value != getattr(base, name)
+    }
+    try:
+        profile = HouseholdProfile(**{**base.model_dump(), **facts})
+        profile = profile.with_adult_ages_reconciled(base, changed)
+    except ValidationError:
+        return facts
+    return {**facts, "adult_ages": profile.adult_ages}
 
 
 def _unsettled_ages(
@@ -473,7 +495,8 @@ def build(
         if earned is not None and f"{earned:.2f}" == f"{total:.2f}":
             # The same to the cent, as shown, is the same amount.
             facts["monthly_earned_income"] = total
-        errors = _conflicts(facts)
+        screened = _as_screened(base, facts)
+        errors = _conflicts(screened)
         changed = {
             name: value
             for name, value in facts.items()
@@ -492,7 +515,7 @@ def build(
         earned = _unsettled_earned(base, facts, sent)
         if earned:
             errors.setdefault("monthly_earned_income", earned)
-        elderly = _unsettled_elderly(base, facts, sent)
+        elderly = _unsettled_elderly(base, screened, sent)
         if elderly:
             errors.setdefault("has_elderly_or_disabled", elderly)
         cleared = _unsettled_ages(base, facts, sent)

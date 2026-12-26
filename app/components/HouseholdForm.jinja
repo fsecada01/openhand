@@ -36,7 +36,7 @@
     {% else %}
     <input class="input input-bordered input-sm w-full" id="{{ id }}"
            type="text" name="{{ f.name }}" value="{{ value }}" {{ aria | safe }}
-           inputmode="{{ 'decimal' if f.kind == 'money' else 'numeric' }}"
+           inputmode="{{ 'decimal' if f.kind == 'money' else 'text' if f.kind == 'ages' else 'numeric' }}"
            {{ "required" if f.required }} autocomplete="off">
     {% endif %}
     {% endif %}

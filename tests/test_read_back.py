@@ -559,3 +559,51 @@ def test_a_home_of_only_children_is_questioned_if_you_are_grown():
 
 def test_the_snap_rule_counts_children_in_another_adults_care(client):
     assert "in the care of an adult" in _text(_read_back(client))
+
+
+# What intake carries when it filled both age fields.
+BOTH_AGES = {"adult_age": 65, "adult_ages": [65]}
+
+
+def test_a_corrected_age_is_judged_as_it_will_be_screened():
+    base = {**BOTH_AGES, "has_elderly_or_disabled": True}
+    _, errors = _built(base, adult_age="35")
+    assert errors == {
+        "has_elderly_or_disabled": household_form.ELDERLY_QUESTION
+    }
+
+
+def test_a_corrected_age_clears_the_clash_with_no():
+    base = {**BOTH_AGES, "has_elderly_or_disabled": False}
+    built, errors = _built(base, adult_age="35")
+    assert not errors
+    assert built.adult_ages == [35]
+
+
+@pytest.mark.parametrize("flag", ["receives_ssdi", "has_als_or_esrd"])
+def test_unticking_the_reason_for_a_yes_is_asked_about(flag):
+    base = {flag: True, "has_elderly_or_disabled": True}
+    _, errors = _built(base, **{flag: ""})
+    assert errors == {
+        "has_elderly_or_disabled": household_form.ELDERLY_QUESTION
+    }
+
+
+@pytest.mark.parametrize("typed", ["2000,00", "1,5", "20,00.50"])
+def test_a_comma_that_is_not_between_thousands_is_refused(typed):
+    _, errors = _built({}, monthly_gross_income=typed)
+    assert "monthly_gross_income" in errors
+
+
+@pytest.mark.parametrize("typed", ["2,500", "$2,500.00", "$ 2,500"])
+def test_thousands_commas_are_read(typed):
+    built, errors = _built({}, monthly_gross_income=typed)
+    assert not errors
+    assert built.monthly_gross_income == 2500
+
+
+@pytest.mark.parametrize("name", ["child_ages", "adult_ages"])
+def test_a_phone_can_type_a_list_of_ages(client, name):
+    page = _read_back(client)
+    control = re.search(rf'<input[^>]*name="{name}"[^>]*>', page).group(0)
+    assert 'inputmode="text"' in control
