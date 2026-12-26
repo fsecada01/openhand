@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts import eval_coverage
+
 ROOT = Path(__file__).resolve().parent.parent
 CASES = json.loads(
     (ROOT / "tests" / "eval_households.json").read_text(encoding="utf-8")
@@ -136,6 +138,54 @@ def test_a_wrapped_condition_is_shown_whole(tmp_path):
     none.write_text(json.dumps({"cases": CASES[:1]}), encoding="utf-8")
     text = _run(tmp_path / "none.md", "--cases", str(none))
     missed = _section(text, "Branches no household takes")
-    assert not re.search(
-        r"`(if|elif|while|for) \($|`(if|elif) \(`", missed, re.M
+    statements = re.findall(r"`((?:if|elif|while|for) .*)`$", missed, re.M)
+    assert statements
+    for statement in statements:
+        assert statement.endswith(":"), statement
+
+
+@pytest.mark.parametrize(
+    "key, value, said",
+    [
+        ("expected_caveats", {"snap": ["made_up:applies"]}, "snap caveats"),
+        ("absent", ["snap"], "snap: should be absent"),
+    ],
+)
+def test_the_other_assertions_of_a_case_are_checked_too(
+    tmp_path, key, value, said
+):
+    case = next(c for c in CASES if "snap" in c["expected"])
+    cases = tmp_path / "off.json"
+    cases.write_text(
+        json.dumps({"cases": [{**case, key: value}]}), encoding="utf-8"
     )
+    text = _run(tmp_path / "off.md", "--cases", str(cases))
+    assert said in _section(text, "Results that disagree with the hand check")
+    assert "| snap |" not in _section(text, "Results exercised")
+
+
+def test_checks_that_run_when_the_rules_load_are_left_out(report):
+    for title in ("Rule branches", "Branches no household takes"):
+        section = _section(report, title)
+        assert "_check_" not in section
+        assert "__post_init__" not in section
+        assert "(top level)" not in section
+
+
+def test_it_says_running_a_branch_is_not_checking_it(report):
+    assert "not branches whose outcome was checked" in report
+
+
+@pytest.mark.parametrize(
+    "source, shown",
+    [
+        (["if x:  # note", "    y()", "z:"], "if x:"),
+        (
+            ["if (", "    a  # one", "    and b[1:]", "):", "    y()"],
+            "if (a and b[1:]):",
+        ),
+        (["for k, v in d.items():", "    y()"], "for k, v in d.items():"),
+    ],
+)
+def test_a_statement_ends_at_its_own_colon(source, shown):
+    assert eval_coverage._statement(source, 1) == shown
