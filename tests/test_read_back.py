@@ -465,3 +465,97 @@ def test_a_converted_amount_is_shown_in_cents_and_kept_exact():
     built, errors = household_form.build(profile, sent)
     assert not errors
     assert built.monthly_gross_income == exact
+
+
+@pytest.mark.parametrize(
+    "base,changes",
+    [
+        (
+            {"business_structure": "s_corp", "monthly_gross_receipts": 800},
+            {"business_structure": "sole_proprietor"},
+        ),
+        (
+            {"is_self_employed": False, "monthly_gross_receipts": 800},
+            {"is_self_employed": "yes"},
+        ),
+    ],
+)
+def test_receipts_that_start_to_count_are_asked_about(base, changes):
+    _, errors = _built(base, **changes)
+    assert errors == {
+        "monthly_gross_receipts": household_form.RECEIPTS_QUESTION
+    }
+
+
+@pytest.mark.parametrize(
+    "base,changes",
+    [
+        ({"adult_ages": [34, 70]}, {"household_size": "1"}),
+        (
+            {"adult_age": 34, "adult_ages": [34, 36, 70]},
+            {"household_size": "2"},
+        ),
+    ],
+)
+def test_a_smaller_household_never_drops_ages_unasked(base, changes):
+    built, errors = _built({"household_size": 3, **base}, **changes)
+    assert built is None
+    assert "room" in errors["adult_ages"]
+
+
+@pytest.mark.parametrize(
+    "base,changes",
+    [
+        ({"adult_age": 66}, {"adult_age": "36"}),
+        ({"has_disability": True}, {"has_disability": ""}),
+    ],
+)
+def test_a_stale_yes_for_elderly_or_disabled_is_asked_about(base, changes):
+    base = {"has_elderly_or_disabled": True, **base}
+    built, errors = _built(base, **changes)
+    assert built is None
+    assert errors == {
+        "has_elderly_or_disabled": household_form.ELDERLY_QUESTION
+    }
+    built, errors = _built(base, elderly_checked="yes", **changes)
+    assert not errors and built.has_elderly_or_disabled is True
+
+
+def test_a_new_disability_with_no_can_be_confirmed():
+    base = {"has_elderly_or_disabled": False}
+    _, errors = _built(base, has_disability="on")
+    assert errors == {
+        "has_elderly_or_disabled": household_form.DISABILITY_QUESTION
+    }
+    built, errors = _built(base, has_disability="on", disability_checked="no")
+    assert not errors and built.has_elderly_or_disabled is False
+
+
+def test_a_cleared_age_still_in_the_list_is_asked_about():
+    base = {"household_size": 2, "adult_age": 34, "adult_ages": [34, 36]}
+    _, errors = _built(base, adult_age="")
+    assert errors == {"adult_ages": household_form.CLEARED_AGE_QUESTION}
+    _, errors = _built(base, adult_age="", adult_ages="36")
+    assert not errors
+    _, errors = _built(base, adult_age="", ages_checked="34, 36")
+    assert not errors
+
+
+def test_equal_figures_are_not_called_unequal():
+    built, errors = _built(
+        {"monthly_gross_income": 26000 / 12}, monthly_earned_income="2166.67"
+    )
+    assert not errors
+    assert built.monthly_earned_income == built.monthly_gross_income
+
+
+def test_a_home_of_only_children_is_questioned_if_you_are_grown():
+    _, errors = _built(
+        {"household_size": 3, "num_children": 2, "adult_age": 34},
+        household_size="2",
+    )
+    assert "adult" in errors["num_children"]
+
+
+def test_the_snap_rule_counts_children_in_another_adults_care(client):
+    assert "in the care of an adult" in _text(_read_back(client))

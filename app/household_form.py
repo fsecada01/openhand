@@ -51,6 +51,19 @@ EARNED_QUESTION = (
     "You changed the total. If money from work changed too, change it "
     "here. If it is still right, press the button again."
 )
+ELDERLY_QUESTION = (
+    f"You removed an age of {ELDERLY_AGE} or older, or a disability. If "
+    "someone is still older or disabled, press the button again. If not, "
+    "change this."
+)
+DISABILITY_QUESTION = (
+    "You ticked a disability and this says No. SNAP counts only some, "
+    "mostly ones that pay benefits. If none does, press the button again."
+)
+CLEARED_AGE_QUESTION = (
+    'You cleared "Your age", but it is still listed here. Remove it, or '
+    "press the button again if that is someone else."
+)
 # The questions a second press answers: the hidden field that records
 # the answer, the control whose value was asked about, the control the
 # question is shown under, and the question.
@@ -67,6 +80,19 @@ QUESTIONS = (
         "monthly_earned_income",
         EARNED_QUESTION,
     ),
+    (
+        "elderly_checked",
+        "has_elderly_or_disabled",
+        "has_elderly_or_disabled",
+        ELDERLY_QUESTION,
+    ),
+    (
+        "disability_checked",
+        "has_elderly_or_disabled",
+        "has_elderly_or_disabled",
+        DISABILITY_QUESTION,
+    ),
+    ("ages_checked", "adult_ages", "adult_ages", CLEARED_AGE_QUESTION),
 )
 
 FIELDS: tuple[Field, ...] = (
@@ -249,6 +275,14 @@ def _conflicts(facts: Mapping) -> dict[str, str]:
         )
     elif size and children > size:
         errors["num_children"] = "This can't be more than the household."
+    elif (
+        size
+        and children == size
+        and any(a is not None and a >= CHILD_AGE_LIMIT for a in _ages(facts))
+    ):
+        errors["num_children"] = (
+            "You listed an adult's age, so not everyone here can be a child."
+        )
     total = facts.get("monthly_gross_income")
     earned = facts.get("monthly_earned_income")
     if total is not None and earned is not None and earned > total:
@@ -256,16 +290,26 @@ def _conflicts(facts: Mapping) -> dict[str, str]:
             "Money from work can't be more than the total. Check that "
             "both are per month."
         )
-    ages = [facts.get("adult_age"), *(facts.get("adult_ages") or [])]
-    if facts.get("has_elderly_or_disabled") is False and (
-        facts.get("has_disability")
-        or any(a is not None and a >= ELDERLY_AGE for a in ages)
+    if facts.get("has_elderly_or_disabled") is False and any(
+        a is not None and a >= ELDERLY_AGE for a in _ages(facts)
     ):
         errors["has_elderly_or_disabled"] = (
             f"This says No, but you entered an age of {ELDERLY_AGE} or "
-            "older, or a disability. Change one of them."
+            "older. Change one of them."
         )
     return errors
+
+
+def _ages(facts: Mapping) -> list[int | None]:
+    """Every adult age on the form: yours and the list."""
+    return [facts.get("adult_age"), *(facts.get("adult_ages") or [])]
+
+
+def _counted_receipts(structure, self_employed, receipts) -> float:
+    """The receipts the engine takes out of the total as business income."""
+    if structure == BusinessStructure.s_corp or self_employed is False:
+        return 0
+    return receipts or 0
 
 
 def _unsettled_receipts(
@@ -289,13 +333,17 @@ def _unsettled_receipts(
 
 
 def _adds_receipts(base: HouseholdProfile, facts: Mapping) -> bool:
-    """True when business receipts that count as income go up."""
-    receipts = facts.get("monthly_gross_receipts")
-    return (
-        receipts is not None
-        and receipts > (base.monthly_gross_receipts or 0)
-        and facts.get("business_structure") != BusinessStructure.s_corp
-        and facts.get("is_self_employed") is not False
+    """True when business receipts that count as income go up, whether
+    by a bigger figure or by a business that now counts.
+    """
+    return _counted_receipts(
+        facts.get("business_structure"),
+        facts.get("is_self_employed"),
+        facts.get("monthly_gross_receipts"),
+    ) > _counted_receipts(
+        base.business_structure,
+        base.is_self_employed,
+        base.monthly_gross_receipts,
     )
 
 
@@ -318,6 +366,54 @@ def _unsettled_earned(
     ):
         return None
     return EARNED_QUESTION
+
+
+def _unsettled_elderly(
+    base: HouseholdProfile, facts: Mapping, sent: Mapping
+) -> str | None:
+    """A question to ask when the "60 or older, or disabled?" answer may
+    have been left behind by a correction.
+    """
+    flag = facts.get("has_elderly_or_disabled")
+    if flag is False:
+        newly = facts.get("has_disability") and not base.has_disability
+        if newly and sent.get("disability_checked") != "no":
+            return DISABILITY_QUESTION
+    if flag and sent.get("elderly_checked") != "yes":
+        was = {
+            "adult_age": base.adult_age,
+            "adult_ages": base.adult_ages,
+        }
+        if _shows_why(was, base.has_disability) and not _shows_why(
+            facts, facts.get("has_disability") or facts.get("receives_ssdi")
+        ):
+            return ELDERLY_QUESTION
+    return None
+
+
+def _shows_why(ages: Mapping, disability) -> bool:
+    """True when these answers give a reason for a Yes."""
+    return bool(disability) or any(
+        a is not None and a >= ELDERLY_AGE for a in _ages(ages)
+    )
+
+
+def _unsettled_ages(
+    base: HouseholdProfile, facts: Mapping, sent: Mapping
+) -> str | None:
+    """A question to ask when "Your age" is cleared but the untouched
+    list of adults still holds it, so programs would still use it.
+    """
+    old, ages = base.adult_age, facts.get("adult_ages")
+    if (
+        old is None
+        or facts.get("adult_age") is not None
+        or ages != base.adult_ages
+        or old not in (ages or [])
+        or sent.get("ages_checked") == sent.get("adult_ages")
+    ):
+        return None
+    return CLEARED_AGE_QUESTION
 
 
 def answered(sent: Mapping, errors: Mapping) -> dict[str, str]:
@@ -372,6 +468,11 @@ def build(
         except (ValueError, KeyError) as exc:
             errors[field.name] = str(exc) or "Check this value."
     if not errors:
+        total = facts["monthly_gross_income"]
+        earned = facts["monthly_earned_income"]
+        if earned is not None and f"{earned:.2f}" == f"{total:.2f}":
+            # The same to the cent, as shown, is the same amount.
+            facts["monthly_earned_income"] = total
         errors = _conflicts(facts)
         changed = {
             name: value
@@ -391,6 +492,12 @@ def build(
         earned = _unsettled_earned(base, facts, sent)
         if earned:
             errors.setdefault("monthly_earned_income", earned)
+        elderly = _unsettled_elderly(base, facts, sent)
+        if elderly:
+            errors.setdefault("has_elderly_or_disabled", elderly)
+        cleared = _unsettled_ages(base, facts, sent)
+        if cleared:
+            errors["adult_ages"] = cleared
     if errors:
         return None, errors
     room = facts["household_size"] - facts["num_children"]
@@ -400,6 +507,22 @@ def build(
         facts["adult_age"], facts["adult_ages"], room
     ):
         return None, _include_your_age(facts["adult_age"])
+    typed = facts["adult_ages"] or []
+    # A home shrunk to one, with you in the list: the one left is you.
+    only_you = (
+        "adult_ages" not in changed
+        and "household_size" in changed
+        and room == 1
+        and facts["adult_age"] in typed
+    )
+    resized = {"adult_ages", "num_children", "household_size"} & set(changed)
+    too_many = facts["household_size"] and len(typed) > max(room, 0)
+    if resized and too_many and not only_you:
+        return None, {
+            "adult_ages": f"Your household has room for {room} "
+            f"{'adult' if room == 1 else 'adults'}. Check these ages and "
+            "the numbers above."
+        }
     try:
         profile = HouseholdProfile(**{**base.model_dump(), **facts})
         # As in a follow-up round: changing one age fact must not leave
@@ -415,13 +538,6 @@ def build(
         profile.adult_age, profile.adult_ages, room
     ):
         return None, _include_your_age(profile.adult_age)
-    counted = {"adult_ages", "num_children", "household_size"} & set(changed)
-    if counted and len(profile.adult_ages or []) > room:
-        return None, {
-            "adult_ages": f"Your household has room for {room} "
-            f"{'adult' if room == 1 else 'adults'}. Check these ages and "
-            "the numbers above."
-        }
     return profile, {}
 
 
