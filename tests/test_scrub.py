@@ -255,3 +255,39 @@ def test_round_pay_lists_and_ranges_survive(text):
 
 def test_a_quote_before_an_address_is_kept():
     assert scrub("mail 'jo@x.com' now") == "mail '[email removed]' now"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I make 40hrs@18.50 a week",
+        "rent@1.200 a month",
+        "My checks were 1200 850 1175 lately",
+        "week 1 900 950 1100 and then less",
+        "Checks: 1 210 875 1150",
+        "I put in 600 1200000 as the total",
+    ],
+)
+def test_pay_figures_are_not_taken_for_an_email_or_phone(text):
+    assert scrub(text) == text
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "614 5550134",
+        "614-5550134",
+        "614.5550134",
+        "614555-0134",
+        "614555\u20130134",
+        "1 614 555 0134",
+        "+1 614 555 0134",
+        "1(614) 555-0134",
+        "1-614-555-0134",
+        "614-5550100",
+    ],
+)
+def test_a_phone_with_one_break_or_a_country_code_is_removed(secret):
+    cleaned = scrub(f"Call me on {secret} please")
+    assert "[phone removed]" in cleaned
+    assert "555" not in cleaned

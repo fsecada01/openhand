@@ -31,6 +31,10 @@ _START = r"(?<![\d$])"
 _END = r"(?!\d)"
 
 
+# A country code is set apart from the number, unless "(" follows it.
+_PHONE_START = rf"{_START}(?:\+?1(?:{_ANY}|(?=\()))?"
+
+
 # How amounts end, and the two ways a list of them looks like a number:
 # "900 950 1100" and "800-950 1200".
 _ROUND = ("00", "50")
@@ -44,14 +48,27 @@ def _unless_amounts(label: str) -> Callable[[re.Match[str]], str]:
     """A replacement with `label` that leaves lists of amounts alone."""
 
     def replace(match: re.Match[str]) -> str:
-        if _SPACED_AMOUNTS.fullmatch(match[0]):
+        # A country code in front doesn't change what the rest is.
+        number = match.groupdict().get("rest") or match[0]
+        if _SPACED_AMOUNTS.fullmatch(number):
             return match[0]
-        spread = _RANGE_THEN_AMOUNT.fullmatch(match[0])
+        spread = _RANGE_THEN_AMOUNT.fullmatch(number)
         if spread and int(spread[1]) < int(spread[2]):
             return match[0]
         return label
 
     return replace
+
+
+# Two amounts side by side, which a phone typed with one break can
+# look like.
+_SPACED_PAIR = re.compile(rf"\d+{_SPACE}+\d+(?:00|50)")
+
+
+def _phone_in_two(match: re.Match[str]) -> str:
+    if _SPACED_PAIR.fullmatch(match["rest"]):
+        return match[0]
+    return "[phone removed]"
 
 
 # How each kind of card is grouped, and how its number begins.
@@ -99,7 +116,7 @@ def _cards(match: re.Match[str]) -> str:
     """
     run = match[0]
     groups = list(re.finditer(r"\d+", run))
-    skip = 1 if match.string[: match.start()].endswith("$") else 0
+    skip = 1 if match.string.endswith("$", 0, match.start()) else 0
     spans: list[list[int]] = []
     for first in range(skip, len(groups)):
         for last in range(first + 2, min(first + 5, len(groups))):
@@ -122,7 +139,9 @@ def _cards(match: re.Match[str]) -> str:
 _RULES = [
     # Lengths are bounded so a long message can't slow the match down.
     (
-        r"[\w.+%-][\w.+%'\u2019-]{0,63}@[\w-]{1,63}(?:\.[\w-]{1,63})+",
+        # The last label is letters, so "40hrs@18.50" is pay.
+        r"[\w.+%-][\w.+%'\u2019-]{0,63}@[\w-]{1,63}(?:\.[\w-]{1,63})*"
+        r"\.[^\W\d_]{2,63}",
         "[email removed]",
     ),
     (
@@ -130,10 +149,16 @@ _RULES = [
         _unless_amounts("[number removed]"),
     ),
     (
-        rf"{_START}(?:\+?1{_ANY}?)?"
-        rf"(?:\(\d{{3}}\){_ANY}?\d{{3}}{_ANY}?|\d{{3}}{_ANY}\d{{3}}{_ANY})"
-        rf"\d{{4}}{_END}",
+        rf"{_PHONE_START}"
+        rf"(?P<rest>(?:\(\d{{3}}\){_ANY}?\d{{3}}{_ANY}?"
+        rf"|\d{{3}}{_ANY}\d{{3}}{_ANY})\d{{4}}){_END}",
         _unless_amounts("[phone removed]"),
+    ),
+    (
+        # One break only: 614 5550134, or 614555-0134.
+        rf"{_PHONE_START}(?P<rest>\d{{3}}{_ANY}\d{{7}}"
+        rf"|\d{{6}}[-.\u2010-\u2015\u2212]\d{{4}}){_END}",
+        _phone_in_two,
     ),
     (_GROUPED.pattern, _cards),
     (rf"{_START}(?<!\$ )\d{{9,}}", "[number removed]"),

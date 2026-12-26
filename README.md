@@ -277,8 +277,10 @@ This population is a known target for scams, so the bar is high:
 - **A best-effort scrubber** takes out things that look like Social
   Security numbers, email addresses, phone numbers, card numbers and
   unbroken runs of nine or more digits before text goes to Claude. It
-  misses account numbers typed in groups, names, street addresses and
-  anything spelled out, so please don't type them.
+  misses account numbers typed in groups, phone numbers without an area
+  code, dates of birth, some numbers typed with spaces that end in 00 or
+  50, names, street addresses and anything spelled out, so please don't
+  type them.
 - **Logs** record which step failed, never the error text or anything
   you typed.
 - **Screening estimates, not decisions.** Only the agency that runs
