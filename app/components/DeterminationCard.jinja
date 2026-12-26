@@ -13,6 +13,23 @@
     "likely_ineligible": "border-l-error",
     "undetermined": "border-l-neutral",
 } %}
+{# What the screen looked at and what it left out. Used twice: in the
+   collapsible on screen, and again for paper, because a closed
+   <details> does not print. No element ids here: follow-up rounds
+   append more cards to the same page. #}
+{% macro coverage_lists() %}
+  {% for title, items, empty in [
+       ("We checked", d.modeled, "Nothing for this result."),
+       ("We did not check", d.not_modeled, "Nothing listed."),
+     ] %}
+  <p class="font-medium mt-2">{{ title }}</p>
+  <ul class="list-disc ml-5"
+      aria-label="{{ title }} for {{ d.program_name }}">
+    {% for item in items %}<li>{{ item }}</li>
+    {% else %}<li>{{ empty }}</li>{% endfor %}
+  </ul>
+  {% endfor %}
+{% endmacro %}
 {% set icon_bg = {
     "likely_eligible": "bg-success/15",
     "possibly_eligible": "bg-warning/15",
@@ -57,6 +74,16 @@
           Estimated benefit: {{ d.estimated_benefit }}
         </p>
         {% endif %}
+        <details class="text-sm mt-2 print-hide">
+          <summary class="cursor-pointer link link-hover">
+            What we checked and didn't check
+            <span class="sr-only">for {{ d.program_name }}</span>
+          </summary>
+          {{ coverage_lists() }}
+        </details>
+        <div class="print-only text-sm mt-2" data-coverage-print>
+          {{ coverage_lists() }}
+        </div>
       </div>
     </div>
     <div class="card-actions items-center justify-between mt-3

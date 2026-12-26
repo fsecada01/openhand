@@ -8,6 +8,7 @@ state-specific — results between bands report possibly_eligible.
 """
 
 from app.engine import thresholds as t
+from app.engine.coverage import Coverage, income_left_out, with_coverage
 from app.schemas import Determination, HouseholdProfile, Status
 
 APPLY_URL = "https://www.healthcare.gov/medicaid-chip/"
@@ -19,6 +20,56 @@ SOURCE_URL = (
 ADULT = ("medicaid_adult", "Medicaid (adults)")
 CHILDREN = ("medicaid_chip_children", "Medicaid/CHIP (children)")
 PREGNANT = ("medicaid_pregnant", "Medicaid (pregnancy)")
+
+_IMMIGRATION = "Immigration status"
+_TAX_HOUSEHOLD = "Who counts in your tax household"
+META = {
+    ADULT[0]: Coverage(
+        not_modeled=(
+            _IMMIGRATION,
+            "Your age (people 65 and older follow other rules)",
+            "Disability, Medicare-related and long-term care paths",
+            "Savings or property",
+            "Health coverage you have now",
+            _TAX_HOUSEHOLD,
+            "Work rules for some adults that start in 2027",
+        )
+    ),
+    CHILDREN[0]: Coverage(
+        not_modeled=(
+            "Your state's exact income limit",
+            "Each child's age",
+            _IMMIGRATION,
+            "Health coverage the children have now",
+            _TAX_HOUSEHOLD,
+        )
+    ),
+    PREGNANT[0]: Coverage(
+        not_modeled=(
+            "Counting the baby in your household size",
+            "Your state's exact income limit",
+            _IMMIGRATION,
+            "Coverage after the birth",
+            "Health coverage you have now",
+        )
+    ),
+}
+_EXPANDED = "Whether your state has expanded Medicaid to adults"
+_ADULT_INCOME = (
+    "Your household size and monthly income against the income limit "
+    "(138% of the poverty line)"
+)
+_NO_INCOME = (
+    "Your income (this screener doesn't check your state's adult income limits)"
+)
+_CHILD_INCOME = (
+    "Your household size and monthly income against the usual Medicaid "
+    "and CHIP limits across states"
+)
+_PREGNANT_INCOME = (
+    "Your household size and monthly income against the usual pregnancy "
+    "Medicaid limits across states"
+)
 
 
 def _children_apply(profile: HouseholdProfile) -> bool:
@@ -43,8 +94,8 @@ def applicable_programs(profile: HouseholdProfile) -> list[tuple[str, str]]:
     return programs
 
 
-def _det(program, name, status, reasons):
-    return Determination(
+def _det(program, name, status, reasons, modeled, not_modeled=()):
+    det = Determination(
         program=program,
         program_name=name,
         status=status,
@@ -53,6 +104,7 @@ def _det(program, name, status, reasons):
         data_vintage=t.MEDICAID_DATA_VINTAGE,
         source_url=SOURCE_URL,
     )
+    return with_coverage(det, META[program].plus(modeled, not_modeled))
 
 
 def screen_adult(profile: HouseholdProfile) -> Determination:
@@ -84,6 +136,8 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
             *ADULT,
             Status.undetermined,
             reasons,
+            (_EXPANDED,),
+            (_NO_INCOME,),
         )
 
     if income <= limit:
@@ -96,6 +150,8 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
                 f"expansion limit (${limit:,.0f}/month) for "
                 f"{profile.household_size} people in {profile.state}.",
             ],
+            (_EXPANDED, _ADULT_INCOME),
+            income_left_out(profile),
         )
 
     return _det(
@@ -108,6 +164,8 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
             "You may still qualify for subsidized Marketplace "
             "coverage at healthcare.gov.",
         ],
+        (_EXPANDED, _ADULT_INCOME),
+        income_left_out(profile),
     )
 
 
@@ -145,6 +203,8 @@ def screen_children(profile: HouseholdProfile) -> Determination | None:
         *CHILDREN,
         status,
         reasons,
+        (_CHILD_INCOME,),
+        income_left_out(profile),
     )
 
 
@@ -179,4 +239,6 @@ def screen_pregnant(profile: HouseholdProfile) -> Determination | None:
         *PREGNANT,
         status,
         reasons,
+        (_PREGNANT_INCOME,),
+        income_left_out(profile),
     )

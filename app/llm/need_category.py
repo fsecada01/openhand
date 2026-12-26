@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app import config
 from app.llm.client import get_client
+from app.llm.scrub import scrub
 from app.logging_utils import log_api_call
 
 logger = logging.getLogger(__name__)
@@ -86,7 +87,7 @@ def classify(question: str) -> Need | None:
             model=config.ANTHROPIC_EXPLAIN_MODEL,
             max_tokens=512,
             system=SYSTEM,
-            messages=[{"role": "user", "content": question}],
+            messages=[{"role": "user", "content": scrub(question)}],
             output_format=NeedClassification,
         )
     parsed = response.parsed_output

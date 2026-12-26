@@ -81,6 +81,8 @@
       #flow.htmx-added, #flow > * { animation: none; }
     }
 
+    .print-only { display: none; }
+
     /* Printing = the person keeping their plan. Strip everything
        interactive so what comes out of the printer reads like a
        handout, not a screenshot of an app. */
@@ -88,6 +90,7 @@
       form, footer, #toast-container, .print-hide {
         display: none !important;
       }
+      .print-only { display: block; }
       body { background: white; }
       .card, .shadow-lg, .shadow-md, .shadow-sm {
         box-shadow: none !important;
