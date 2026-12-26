@@ -1,5 +1,6 @@
 """The scrubber in front of the Claude calls (E1-T6, issue #16)."""
 
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -36,6 +37,17 @@ from app.schemas import IntakeFacts
         "4111-1111-1111-1111",
         "3782 822463 10005",
         "000123456789012",
+        # other ways of typing them
+        "123 - 45 - 6789",
+        "123/45/6789",
+        "123\u00a045\u00a06789",
+        "123\u201145\u20116789",
+        "(614)-555-0134",
+        "614 - 555 - 0134",
+        "(614) 5550134",
+        "614/555-0134",
+        "4111.1111.1111.1111",
+        "3056 930902 5904",
     ],
 )
 def test_identifiers_are_removed(secret):
@@ -60,6 +72,13 @@ def test_identifiers_are_removed(secret):
         "I get 943.00 from SSI and 1,580.50 from SSDI",
         "I work 40 hours at 18.50 an hour",
         "call 211",
+        "My paychecks were 1200 1350 1100 1250",
+        "weeks of 4000 4100 4200 4300",
+        "1500 1600 1700 2 weeks apart",
+        "worked 2021 2022 2023 1500 1 job",
+        "pay was 900 950 1100 this month",
+        "bills: 800 75 1200",
+        "somewhere in 800.00 - 1200",
     ],
 )
 def test_everyday_numbers_survive(text):
@@ -75,8 +94,16 @@ def test_several_identifiers_in_one_message():
 
 
 def test_a_very_long_message_is_handled_quickly():
+    started = time.perf_counter()
     for text in ("a" * 20_000, "1 " * 10_000, "a." * 10_000 + "@"):
         scrub(text)
+    # Far above the usual time, far below what backtracking costs.
+    assert time.perf_counter() - started < 2
+
+
+def test_a_card_followed_by_its_security_code_is_still_removed():
+    cleaned = scrub("card 4111 1111 1111 1111 123 thanks")
+    assert "4111" not in cleaned
 
 
 NARRATIVE = "I'm in Ohio, SSN 123-45-6789, email a@b.com, rent $900."
