@@ -153,3 +153,65 @@ def test_the_follow_up_question_is_scrubbed_too(monkeypatch):
     monkeypatch.setattr(need_category, "get_client", lambda: client)
     need_category.classify(NARRATIVE)
     _assert_scrubbed(client)
+
+
+# --- from proctor's review
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "since 2024 4111 1111 1111 1111 ok",
+        "room 4012 4111 1111 1111 1111 ok",
+        "card 4111  1111  1111  1111 ok",
+        "card 4111 - 1111 - 1111 - 1111 ok",
+        "card 4111\u00a01111\u00a01111\u00a01111 ok",
+        "card 4111\u20131111\u20131111\u20131111 ok",
+        "card 5555 5555 5555 4444 ok",
+        "card 2221 0000 0000 0009 ok",
+        "card 6011 1111 1111 1117 ok",
+        "card 3530 1113 3330 0000 ok",
+    ],
+)
+def test_a_card_is_found_however_it_is_typed(text):
+    cleaned = scrub(text)
+    assert "1111 1111" not in cleaned
+    assert not any(c.isdigit() for c in cleaned.split("[")[1])
+    assert "[number removed] ok" in cleaned
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I made 850 920 1150 the last three weeks",
+        "rent went 800-950 1200 this year",
+        "bills were 900 75 1250",
+        "I worked 2017 2018 2019 2020",
+        "I worked 2018 2019 2020 2021 2022",
+    ],
+)
+def test_more_everyday_numbers_survive(text):
+    assert scrub(text) == text
+
+
+@pytest.mark.parametrize(
+    "secret",
+    ["614-555-0100", "(614) 555 0150", "614 - 555 - 0100"],
+)
+def test_a_formatted_phone_ending_in_round_digits_still_goes(secret):
+    assert scrub(f"call {secret} now") == "call [phone removed] now"
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["mary.o'brien@example.com", "mary.o\u2019brien@example.com", "a%b@x.org"],
+)
+def test_the_whole_email_address_goes(address):
+    assert scrub(f"mail {address} now") == "mail [email removed] now"
+
+
+def test_long_runs_of_grouped_digits_stay_quick():
+    started = time.perf_counter()
+    for text in ("4111 " * 4_000, "1 - " * 5_000, "1.1 " * 5_000):
+        scrub(text)
+    assert time.perf_counter() - started < 2
