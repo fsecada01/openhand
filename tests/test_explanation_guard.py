@@ -371,3 +371,74 @@ def test_an_acronym_in_brackets_will_do_as_a_heading():
     names = ["EITC" if "(EITC)" in n else n for n in names]
     assert "EITC" in names
     assert _problems(headings=names) == set()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "These are estimates, not a decision or a guarantee.",
+        "This is not a final decision that you qualify.",
+        "This is not a promise or a guarantee.",
+        "We do not make any promise or guarantee.",
+        "If approved, you will get a card in the mail.",
+        "If you qualify, you will get a letter about $0.",
+        "Once the office approves you, you will get $0 until then.",
+        "You would qualify if your income were lower.",
+        "You'd be eligible if you were older.",
+    ],
+)
+def test_a_hedge_further_from_the_claim_is_still_a_hedge(line):
+    assert "eligibility_claim" not in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Don't worry, this is guaranteed.",
+        "There is nothing to fear: help is guaranteed.",
+        "Not only that, it is guaranteed.",
+        "You automatically qualify.",
+        "You are automatically eligible.",
+        "Your kids totally qualify.",
+        "You should be eligible.",
+        "You would be eligible.",
+        "You'd qualify.",
+        "If you have kids, you will get $2,000.",
+    ],
+)
+def test_more_ways_of_saying_you_qualify_are_rejected(line):
+    assert "eligibility_claim" in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "You bring in $2,000 and 138% is the line.",
+        "You bring in $2,000 to 130 percent of the line.",
+        "You bring in $2,000 and 2026 rules apply.",
+        "You bring in $2,000 and 120 hours of work.",
+    ],
+)
+def test_a_percent_a_year_or_hours_after_a_figure_is_not_money(line):
+    assert "dollar_figure" not in _problems(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Your benefit could be $2,000 a month.",
+        "Your credit could be worth $2,000.",
+        "SNAP may be worth $2,000.",
+        "Your SNAP benefit is $2,000.",
+        "The aid might be about $900.",
+    ],
+)
+def test_a_benefit_that_could_be_a_figure_must_be_an_estimate(line):
+    assert "dollar_figure" in _problems(line)
+
+
+def test_a_hedged_payment_of_the_estimate_may_be_shown():
+    estimate = next(d.estimated_benefit for d in RESULTS if d.program == "snap")
+    amount = re.search(r"\$[\d,]+", estimate)[0]
+    line = f"If approved, you will get up to {amount} a month."
+    assert _problems(line) == set()

@@ -47,6 +47,7 @@ _PERIOD = (
 # The far end of a range has to look like money, or "$900 and 2 kids"
 # would name a figure.
 _RANGE_END = (
+    r"(?!20[23]\d\b)(?!\d[\d,]*(?:\.\d+)?\s?(?:%|percent\b|hours?\b))"
     r"(\d[\d,]{2,}(?:\.\d+)?|\d[\d,]*(?:\.\d+)?(?=\s?(?:k|thousand|million)\b))"
     r"(?:\s?(k|thousand|million)\b)?"
 )
@@ -75,7 +76,11 @@ _BENEFITS = tuple(
         rf"|(?:offer|provide)(?:\s+{_YOU})?)\s+"
         rf"|\b(?:gives|pays|sends)\s+{_YOU}\s+"
         r"|\b(?:benefit|credit|help|aid|assistance)\s+(?:of|worth)\s+"
-        r"|\bas much as\s+)"
+        r"|\bas much as\s+"
+        r"|\b(?:could|can|may|might|will|would)\s+be\s+worth\s+"
+        r"|\b(?:benefit|credit|help|aid|assistance)\s+"
+        r"(?:could|can|may|might|will|would)\s+be\s+(?:worth\s+)?"
+        r"|\byour\s+(?:\w+\s+)?(?:benefit|credit)\s+is\s+)"
         rf"{_HEDGE}\$\s?{_SCALED}",
         rf"\$\s?{_SCALED}\s+(?:in|of)\s+(?:(?:food|cash|monthly|extra)\s+)?"
         r"(?:benefits|help|aid|assistance)\b",
@@ -93,19 +98,37 @@ _WHO = (
 )
 _SURELY = (
     r"(?:\s+(?:do|does|will|definitely|also|now|absolutely|certainly|"
-    r"clearly|should|surely|already|easily|both|all))*"
+    r"clearly|should|surely|already|easily|both|all|automatically|fully|"
+    r"totally|completely))*"
 )
+# "You qualify", and the same said with "should" or "would".
 _CLAIMS = tuple(
     re.compile(pattern)
     for pattern in (
-        rf"\b{_WHO}{_SURELY}\s+qualif(?:y|ies)\b",
-        rf"\b{_WHO}(?:{_SURELY}\s+(?:are|is|will be)|'re|'ll be){_SURELY}"
-        r"\s+(?:eligible|qualified|approved)\b",
+        rf"\b{_WHO}(?:'d)?{_SURELY}(?:\s+would)?\s+qualif(?:y|ies)\b",
+        rf"\b{_WHO}(?:{_SURELY}\s+(?:are|is|will be|should be|would be)"
+        rf"|'re|'ll be|'d be){_SURELY}\s+(?:eligible|qualified|approved)\b",
         rf"\b{_WHO}(?:{_SURELY}\s+(?:have|has)|'ve){_SURELY}\s+"
         r"(?:qualified|been approved)\b",
-        r"\byou(?:\s+will|'ll)\s+(?:get|receive)\s+(?:\w+\s+){0,3}?\$",
-        r"\bguarantee",
     )
+)
+_PAYMENT = re.compile(
+    r"\byou(?:\s+will|'ll)\s+(?:get|receive)\s+(?:\w+\s+){0,3}?\$"
+)
+_GUARANTEE = re.compile(r"\bguarantee")
+# "You would qualify if ..." says the person does not, as things are.
+_SUPPOSING = re.compile(r"\b(?:would|should)\b|'d\b")
+# "If approved, you will get ..." promises nothing yet.
+_ON_APPROVAL = re.compile(
+    r"\b(?:if|once|when|after)\b.*\b(?:approv\w*|qualif\w*|eligible|"
+    r"accept\w*)\b"
+)
+# A promise is denied by anything earlier in its clause: "not a
+# decision or a guarantee".
+_DENIED = re.compile(
+    r"(?:\bnot\b(?!\s+(?:only|just|merely))|n't\b|\bnever\b|\bcannot\b|"
+    r"\bno\b(?!\s+(?:doubt|question|worr))|\bnone\b|\bnobody\b|"
+    r"\bnothing\b)[^,;:\u2014]*$"
 )
 # "The office decides if you qualify" asserts nothing, and neither does
 # "see if you or your children qualify".
@@ -121,6 +144,8 @@ _NEGATED = re.compile(
     r"(?:(?:\bnot\b(?!\s+(?:only|just|merely))|n't\b|\bnever\b|"
     r"\bcannot\b|\bno one\b|\bnobody\b|\bnothing\b)(?:\s+\w+){0,3}"
     r"|\bno)\s*$"
+    # "Not a final decision that you qualify."
+    r"|(?:n't|\bnot)\s+(?:a|an)\s+(?:\w+\s+){0,4}that\s*$"
     # "We can't say for sure that you qualify."
     r"|(?:n't|\bnot|\bcannot)\s+(?:say|know|tell|promise)\b[^,;:]*\bthat\s*$"
 )
@@ -203,19 +228,28 @@ def _estimates(determinations: list[Determination]) -> set[float]:
     return set().union(*map(_figures, texts))
 
 
+def _is_claim(part: str, match: re.Match) -> bool:
+    """False if the words around `match` in `part` take the claim back."""
+    before = part[: match.start()]
+    if match.re is _GUARANTEE:
+        return not _DENIED.search(before)
+    if _CONDITIONAL.search(before) or _NEGATED.search(before):
+        return False
+    if part.endswith("?") and _ASKING.search(before):
+        return False
+    if match.re is _PAYMENT:
+        return not _ON_APPROVAL.search(before)
+    supposed = _SUPPOSING.search(match[0])
+    return not (supposed and re.match(r"\s+if\b", part[match.end() :]))
+
+
 def _claims_eligibility(line: str, engine: set[str]) -> bool:
     for part in _split(line):
-        sentence = part.rstrip(".!?")
         # The engine's own sentence, repeated, is not the model's claim.
-        if sentence in engine:
+        if part.rstrip(".!?") in engine:
             continue
-        for claim in _CLAIMS:
-            for match in claim.finditer(sentence):
-                before = sentence[: match.start()]
-                if _CONDITIONAL.search(before) or _NEGATED.search(before):
-                    continue
-                if part.endswith("?") and _ASKING.search(before):
-                    continue
+        for claim in (*_CLAIMS, _PAYMENT, _GUARANTEE):
+            if any(_is_claim(part, m) for m in claim.finditer(part)):
                 return True
     return False
 
