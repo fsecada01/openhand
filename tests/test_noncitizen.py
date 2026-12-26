@@ -214,7 +214,55 @@ def test_an_answer_is_kept_through_a_clarifying_question(monkeypatch):
         ),
     )
     page = _post(noncitizen="yes")
+    assert _radios(page)["yes"]
+
+
+def test_the_question_is_also_on_a_clarifying_question(monkeypatch):
+    """ "End here" from there can produce a report, so ask there too."""
+    _stub(monkeypatch)
+    monkeypatch.setattr(
+        screen_router.intake,
+        "extract",
+        lambda n, **_: IntakeExtraction(
+            missing_required=["state"], clarifying_question="Which state?"
+        ),
+    )
+    page = _post()
+    assert _radios(page) == {
+        "no": False,
+        "yes": False,
+        "prefer_not_to_say": False,
+    }
+
+
+def _next_steps(page: str) -> str:
+    return page.split("Your next steps", 1)[1].split("Program details", 1)[0]
+
+
+@pytest.mark.parametrize("answer", ["yes", "prefer_not_to_say"])
+def test_next_steps_do_not_invite_applying_for_a_withheld_result(
+    monkeypatch, answer
+):
+    _stub(monkeypatch)
+    steps = _next_steps(_post(noncitizen=answer, confirmed="1"))
+    assert "Check SNAP" not in " ".join(steps.split())
+    assert "Names and birthdates" not in steps
+    assert 'href="https://www.lawhelp.org/"' in steps
+
+
+def test_the_follow_up_form_carries_the_answer_on_its_own(monkeypatch):
+    """So it survives a carried profile that fails to load."""
+    _stub(monkeypatch)
+    page = _post(noncitizen="yes", confirmed="1")
     assert 'name="noncitizen" value="yes"' in page
+
+    again = _post(reported="1", profile_json="junk", noncitizen="yes")
+    assert 'data-caveat="immigration_category"' in again
+
+
+def test_the_medicaid_caveat_still_points_to_other_coverage():
+    det = _results(_profile("yes"))["medicaid_adult"]
+    assert "healthcare.gov" in det.caveats[0].text
 
 
 def test_the_answer_changes_the_report_and_is_carried(monkeypatch):
@@ -274,7 +322,8 @@ def test_it_is_not_saved_logged_or_searched(monkeypatch, tmp_engine, caplog):
         assert word not in saved
 
 
-def test_the_summary_model_is_not_sent_the_answer(monkeypatch):
+@pytest.mark.parametrize("answer", ["yes", "prefer_not_to_say"])
+def test_the_summary_model_is_not_sent_the_answer(monkeypatch, answer):
     sent: list[str] = []
 
     class _Messages:
@@ -285,6 +334,10 @@ def test_the_summary_model_is_not_sent_the_answer(monkeypatch):
     monkeypatch.setattr(
         explain, "get_client", lambda: type("C", (), {"messages": _Messages()})
     )
-    profile = _profile("yes")
+    profile = _profile(answer)
     explain.explain(profile, evaluate(profile, as_of=AS_OF))
     assert FIELD not in sent[0]
+    assert "immigration_category" not in sent[0]
+    for word in WORDS:
+        assert word not in sent[0].lower()
+    assert '"eitc"' in sent[0], "the other programs are still explained"

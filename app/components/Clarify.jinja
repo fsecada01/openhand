@@ -16,11 +16,11 @@
       <input type="hidden" name="prior_narrative"
              value="{{ prior_narrative }}">
       <input type="hidden" name="round_num" value="{{ round_num }}">
-      <input type="hidden" name="noncitizen" value="{{ noncitizen }}">
       <textarea name="narrative" required
                 class="textarea textarea-bordered w-full mt-3
                        focus:textarea-primary transition-colors"
                 placeholder="Your answer..."></textarea>
+      <CitizenQuestion :noncitizen="noncitizen" />
       <div class="card-actions justify-between items-center mt-3">
         <button type="submit" name="finalize" value="1"
                 formnovalidate class="btn btn-ghost btn-sm">

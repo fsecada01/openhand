@@ -1,5 +1,5 @@
 {#def explanation, determinations, resource_searches=None, prior_narrative="", profile_json="", round_num=1, offer_feedback=True,
-   kept_children=0, kept_ages=None, check_kind=None #}
+   kept_children=0, kept_ages=None, check_kind=None, noncitizen="" #}
 <h2 class="font-display text-3xl font-semibold mb-4">
   What we found
 </h2>
@@ -39,4 +39,5 @@
 <FeedbackForm :prior_narrative="prior_narrative"
               :round_num="round_num"
               :profile_json="profile_json"
-              :offer_feedback="offer_feedback" />
+              :offer_feedback="offer_feedback"
+              :noncitizen="noncitizen" />

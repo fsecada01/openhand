@@ -1,0 +1,26 @@
+{#def noncitizen="" #}
+{# Copy awaiting expert review (#54). Nothing is preselected. #}
+<fieldset class="mt-3">
+  <legend class="text-sm font-medium">
+    Is anyone in your household not a U.S. citizen?
+    <span class="font-normal opacity-70">(optional)</span>
+  </legend>
+  <p class="text-xs opacity-70">
+    It can change what we say about food and health coverage. OpenHand
+    does not save your answer.
+  </p>
+  <div class="flex flex-wrap gap-4 mt-2">
+    {% for value, label in [
+        ("no", "No"),
+        ("yes", "Yes"),
+        ("prefer_not_to_say", "Prefer not to say"),
+    ] %}
+    <label class="flex items-center gap-2 text-sm cursor-pointer">
+      <input type="radio" class="radio radio-sm" name="noncitizen"
+             value="{{ value }}"
+             {{ "checked" if noncitizen == value }}>
+      {{ label }}
+    </label>
+    {% endfor %}
+  </div>
+</fieldset>

@@ -11,6 +11,7 @@ import json
 import logging
 
 from app import config
+from app.engine import immigration
 from app.llm.client import get_client
 from app.logging_utils import log_api_call
 from app.schemas import Determination, Explanation, HouseholdProfile
@@ -51,8 +52,9 @@ def explain(
     profile: HouseholdProfile, determinations: list[Determination]
 ) -> Explanation:
     payload = {
-        # The citizenship answer stays out: the caveat on a result
-        # already says what the person needs to hear.
+        # The citizenship answer stays out, so a result it withheld is
+        # left out too: its caveat would say what the answer was. The
+        # card says what the person needs to hear.
         "household": profile.model_dump(
             mode="json", exclude={"household_has_noncitizen_member"}
         ),
@@ -61,6 +63,7 @@ def explain(
         "determinations": [
             d.model_dump(mode="json", exclude={"modeled", "not_modeled"})
             for d in determinations
+            if all(c.code != immigration.CODE for c in d.caveats)
         ],
     }
     client = get_client()

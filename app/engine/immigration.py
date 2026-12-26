@@ -10,6 +10,9 @@ Sources:
   https://www.fns.usda.gov/sites/default/files/resource-files/OBBB-Implementation-Memo-Alien-SNAP-Eligibility-Oct31.pdf
 - Medicaid and CHIP, limits from 2026-10-01 (CMS letter SHO 26-001):
   https://www.medicaid.gov/federal-policy-guidance/downloads/sho26001.pdf
+- Marketplace plans for lawfully present immigrants, savings limited
+  from 2027 (HealthCare.gov):
+  https://www.healthcare.gov/immigrants/lawfully-present-immigrants
 """
 
 from app.schemas import (
@@ -32,7 +35,9 @@ _RULES = {
     "snap": "Rules changed in 2025: fewer non-citizens can get SNAP.",
     "medicaid": (
         "Rules changed in 2025, with new Medicaid and CHIP limits from "
-        "October 2026: fewer non-citizens can get full coverage."
+        "October 2026: fewer non-citizens can get full coverage. Lawfully "
+        "present immigrants can still buy a plan at healthcare.gov, though "
+        "fewer get savings on it from 2027."
     ),
 }
 _OPENING = {
