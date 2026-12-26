@@ -8,66 +8,87 @@ is a backstop and never a promise to the person typing.
 
 A false match would change the facts the screener reads, so dollar
 amounts, years, ZIP codes and lists of amounts are left alone. Grouped
-digits count as a card only if they start like a card and pass the card
-checksum. A number with a space between groups that ends in 00 or 50 is
-read as amounts; other lists of amounts shaped like a phone or Social
-Security number can still be removed.
+digits count as a card only if they are grouped and start like a card and
+pass the card checksum.
+
+Some numbers are read as amounts and left in, even if they were meant as
+something else: three groups split by spaces (or a rising range and a
+space) that end in 00 or 50, and card-sized groups that all do. The other
+way round, pay figures that don't end that way can be taken for a phone,
+Social Security or card number and removed.
 """
 
 import re
+from collections.abc import Callable
 
 _SPACE = r"[ \t\u00a0\u2007\u202f]"
 # A dash of any kind, spaced or not, or spaces alone.
-_DASH = (
-    rf"(?:{_SPACE}{{0,2}}[-\u2010-\u2015\u2212]{_SPACE}{{0,2}}|{_SPACE}{{1,2}})"
-)
+_SPACED_DASH = rf"{_SPACE}{{0,2}}[-\u2010-\u2015\u2212]{_SPACE}{{0,2}}"
+_DASH = rf"(?:{_SPACED_DASH}|{_SPACE}{{1,2}})"
 _ANY = rf"(?:{_DASH}|[./])"
 # Not part of a longer number, and not a dollar amount.
 _START = r"(?<![\d$])"
 _END = r"(?!\d)"
 
 
-def _round_amounts(first: int, middle: int) -> str:
-    """Excludes "900 950 1100" and "800-950 1200": a space between some
-    of the groups, and a last one that ends in 00 or 50."""
-    last = rf"\d\d(?:00|50){_END}"
-    return (
-        rf"(?!\d{{{first}}}{_SPACE}+\d{{{middle}}}{_DASH}{last})"
-        rf"(?!\d{{{first}}}{_DASH}\d{{{middle}}}{_SPACE}+{last})"
-    )
-
-
-# How the groups of a card number are laid out, and how cards begin.
-_CARD_GROUPS = {
-    (4, 4, 4, 4),
-    (4, 4, 4, 4, 1),
-    (4, 4, 4, 4, 2),
-    (4, 4, 4, 4, 3),
-    (4, 6, 4),
-    (4, 6, 5),
-}
-_CARD_PREFIX = re.compile(
-    r"4|5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720|3[47]|30[0-5]|3[689]"
-    r"|35(?:2[89]|[3-8])|6011|65|64[4-9]|62"
+# How amounts end, and the two ways a list of them looks like a number:
+# "900 950 1100" and "800-950 1200".
+_ROUND = ("00", "50")
+_SPACED_AMOUNTS = re.compile(rf"\d+{_SPACE}+\d+{_SPACE}+\d\d(?:00|50)")
+_RANGE_THEN_AMOUNT = re.compile(
+    rf"(\d+){_SPACED_DASH}(\d+){_SPACE}+\d\d(?:00|50)"
 )
+
+
+def _unless_amounts(label: str) -> Callable[[re.Match[str]], str]:
+    """A replacement with `label` that leaves lists of amounts alone."""
+
+    def replace(match: re.Match[str]) -> str:
+        if _SPACED_AMOUNTS.fullmatch(match[0]):
+            return match[0]
+        spread = _RANGE_THEN_AMOUNT.fullmatch(match[0])
+        if spread and int(spread[1]) < int(spread[2]):
+            return match[0]
+        return label
+
+    return replace
+
+
+# How each kind of card is grouped, and how its number begins.
+_SIXTEEN = re.compile(
+    r"4|5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720|35(?:2[89]|[3-8])"
+    r"|6011|65|64[4-9]|62"
+)
+_LONGER = re.compile(r"4|6")
+_CARD_LAYOUTS = {
+    (4, 4, 4, 4): _SIXTEEN,
+    (4, 4, 4, 4, 1): _LONGER,
+    (4, 4, 4, 4, 2): _LONGER,
+    (4, 4, 4, 4, 3): _LONGER,
+    (4, 6, 4): re.compile(r"30[0-5]|3[689]"),
+    (4, 6, 5): re.compile(r"3[47]"),
+}
 # Digit groups joined the ways people join them.
-_GROUP_GAP = rf"(?:{_DASH}|\.)"
-_GROUPED = re.compile(rf"\d+(?:{_GROUP_GAP}\d+)*")
+_GROUPED = re.compile(rf"\d+(?:{_ANY}\d+)*")
 
 
-def _is_card(digits: str) -> bool:
-    """A card's first digits and the card checksum (Luhn)."""
+def _is_card(groups: list[str]) -> bool:
+    """Laid out and begun like a card, and passing its checksum (Luhn)."""
+    begins = _CARD_LAYOUTS.get(tuple(len(group) for group in groups))
+    if not begins or all(group.endswith(_ROUND) for group in groups):
+        return False
+    digits = "".join(groups)
     values = [int(c) for c in digits]
     total = sum(values[-1::-2]) + sum(
         sum(divmod(2 * d, 10)) for d in values[-2::-2]
     )
-    return bool(_CARD_PREFIX.match(digits)) and total % 10 == 0
+    return bool(begins.match(digits)) and total % 10 == 0
 
 
 def _separator(gap: str) -> str:
-    """Spaces, dots or dashes: one card number sticks to one of them."""
+    """One card number keeps to dots, to slashes, or to spaces and dashes."""
     mark = gap.strip(" \t\u00a0\u2007\u202f")
-    return mark if mark in ("", ".") else "-"
+    return mark if mark in (".", "/") else "-"
 
 
 def _cards(match: re.Match[str]) -> str:
@@ -87,11 +108,7 @@ def _cards(match: re.Match[str]) -> str:
                 _separator(run[a.end() : b.start()])
                 for a, b in zip(window, window[1:], strict=False)
             }
-            if (
-                len(marks) == 1
-                and tuple(len(g[0]) for g in window) in _CARD_GROUPS
-                and _is_card("".join(g[0] for g in window))
-            ):
+            if len(marks) == 1 and _is_card([g[0] for g in window]):
                 start, end = window[0].start(), window[-1].end()
                 if spans and start <= spans[-1][1]:
                     spans[-1][1] = max(spans[-1][1], end)
@@ -109,15 +126,14 @@ _RULES = [
         "[email removed]",
     ),
     (
-        rf"{_START}{_round_amounts(3, 2)}"
-        rf"\d{{3}}(?:{_DASH}\d{{2}}{_DASH}|([./])\d{{2}}\1)\d{{4}}{_END}",
-        "[number removed]",
+        rf"{_START}\d{{3}}(?:{_DASH}\d{{2}}{_DASH}|([./])\d{{2}}\1)\d{{4}}{_END}",
+        _unless_amounts("[number removed]"),
     ),
     (
-        rf"{_START}{_round_amounts(3, 3)}(?:\+?1{_ANY}?)?"
+        rf"{_START}(?:\+?1{_ANY}?)?"
         rf"(?:\(\d{{3}}\){_ANY}?\d{{3}}{_ANY}?|\d{{3}}{_ANY}\d{{3}}{_ANY})"
         rf"\d{{4}}{_END}",
-        "[phone removed]",
+        _unless_amounts("[phone removed]"),
     ),
     (_GROUPED.pattern, _cards),
     (rf"{_START}(?<!\$ )\d{{9,}}", "[number removed]"),

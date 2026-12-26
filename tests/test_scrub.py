@@ -215,3 +215,39 @@ def test_long_runs_of_grouped_digits_stay_quick():
     for text in ("4111 " * 4_000, "1 - " * 5_000, "1.1 " * 5_000):
         scrub(text)
     assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "614 555-0100",
+        "614 555-0150",
+        "614-555 0100",
+        "614 - 555 0100",
+        "123 45-6700",
+        "123-45 6700",
+        "4111 1111-1111 1111",
+        "4111-1111 1111 1111",
+        "4111/1111/1111/1111",
+    ],
+)
+def test_mixed_separators_do_not_hide_a_number(secret):
+    cleaned = scrub(f"mine is {secret} ok")
+    assert cleaned in (
+        "mine is [phone removed] ok",
+        "mine is [number removed] ok",
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "pay was 4000 4100 4200 4500",
+        "pay was 3000 3100 3200 3300",
+        "pay was 4000 4100 4200 4500 4600",
+        "pay was 4050 4150 4250 4350",
+        "somewhere 800 - 950 1200 a month",
+    ],
+)
+def test_round_pay_lists_and_ranges_survive(text):
+    assert scrub(text) == text

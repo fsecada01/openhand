@@ -272,9 +272,10 @@ This population is a known target for scams, so the bar is high:
   days. The web-search provider (Tavily) gets only program names, the
   state, and a fixed category of help, never your words.
 - **A best-effort scrubber** takes out things that look like Social
-  Security numbers, email addresses, phone numbers and account or card
-  numbers before text goes to Claude. It misses names, street
-  addresses and anything spelled out, so please don't type them.
+  Security numbers, email addresses, phone numbers, card numbers and
+  unbroken runs of nine or more digits before text goes to Claude. It
+  misses account numbers typed in groups, names, street addresses and
+  anything spelled out, so please don't type them.
 - **Logs** record which step failed, never the error text or anything
   you typed.
 - **Screening estimates, not decisions.** Only the agency that runs
