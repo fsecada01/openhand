@@ -21,6 +21,7 @@ from app.schemas import (
     Explanation,
     ExplanationSection,
     HouseholdProfile,
+    Status,
 )
 
 AS_OF = date(2026, 12, 1)
@@ -201,7 +202,7 @@ def test_a_combined_snap_result_keeps_elderly_only_checks_conditional():
 def test_medicare_does_not_claim_to_know_about_ssdi_nobody_mentioned():
     det = _result("medicare_disability", has_als_or_esrd=True)
     assert "whether you get ssdi" not in _text(det.modeled)
-    assert "none was mentioned" in _text(det.not_modeled)
+    assert "none was counted" in _text(det.not_modeled)
 
 
 @pytest.mark.parametrize("program", ["medicare_disability", "eitc"])
@@ -366,3 +367,18 @@ def test_s_corp_results_say_other_household_income_was_left_out(program):
     assert "besides your s-corp pay" in _text(det.not_modeled)
     plain = _result(program, num_children=1)
     assert "s-corp" not in _text(plain.not_modeled)
+
+
+@pytest.mark.parametrize(
+    "pay",
+    [
+        {"monthly_w2_wages_from_business": 0},
+        {"monthly_k1_distributions": 2_000},
+    ],
+)
+def test_an_s_corp_no_for_lack_of_wages_says_what_was_left_out(pay):
+    det = _result(
+        "eitc", is_self_employed=True, business_structure="s_corp", **pay
+    )
+    assert det.status == Status.likely_ineligible
+    assert "besides your s-corp pay" in _text(det.not_modeled)

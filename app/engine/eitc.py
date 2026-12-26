@@ -220,7 +220,7 @@ def _screen_on_earned(
                 "The EITC requires income from work (a job or "
                 "self-employment) during the tax year.",
             ],
-            Coverage((_WORK,)),
+            Coverage((_WORK,), income_left_out(profile)),
         )
 
     kids = min(profile.num_children, 3)
