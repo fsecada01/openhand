@@ -36,7 +36,7 @@ _NO_MONTHS = "How long you have had SSDI (you didn't say)"
 _PATH = "Whether the SSDI path is worth a look"
 _NO_AGE = "Your age (you didn't say)"
 _WHICH_AGE = "Your age (we couldn't tell which age is yours)"
-_NO_SSDI = "Whether you get SSDI (none was mentioned)"
+_NO_SSDI = "Whether you get SSDI (none was counted)"
 
 
 def _det(
