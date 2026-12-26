@@ -41,9 +41,17 @@
           naming it helps us point you to the right pathway.
         </p>
         <textarea id="narrative" name="narrative" required
+                  aria-describedby="data-notice"
                   class="textarea textarea-bordered w-full min-h-32
                          focus:textarea-primary transition-colors"
                   placeholder="Tell us your situation..."></textarea>
+        <div id="data-notice" class="text-xs opacity-70">
+          Please leave out names, Social Security numbers, and street
+          addresses. What you type is sent to Anthropic&rsquo;s Claude
+          AI to be read. <RetentionTerms />
+          <a class="link" href="/about#your-data">How your information
+          is handled</a>
+        </div>
         <div class="card-actions justify-end items-center">
           <SubmitButton />
         </div>
