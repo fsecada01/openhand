@@ -229,7 +229,10 @@ that gets better with many hands. High-impact places to start:
 - 🗺️ **State data** — AK/HI SNAP tables, per-state CHIP and
   pregnancy limits (replace national bands with real state rules)
 - ➕ **New programs** — LIHEAP, WIC, unemployment, HUD assistance,
-  SSI/SSDI screening
+  SSI/SSDI screening. SSI does not use the poverty guidelines: it has
+  its own [federal benefit rate](https://www.ssa.gov/oact/cola/SSI.html),
+  [income exclusions](https://www.ssa.gov/ssi/text-income-ussi.htm) and
+  [resource limit](https://www.ssa.gov/ssi/text-resources-ussi.htm)
 - 🧪 **Eval households** — more hand-verified cases, especially edge
   cases you've seen in real life
 - ♿ **Accessibility & language** — plain-language review, screen
