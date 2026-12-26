@@ -245,7 +245,8 @@ HOUSEHOLD = (
         "Mostly your tax household: you, your spouse, and your tax "
         "dependents. Other rules apply if you neither file nor are "
         "claimed. A pregnant person counts as one plus each baby "
-        "expected."
+        "expected; this screener does not add expected babies, so don't "
+        "raise the number above for them."
     ),
     "https://www.ecfr.gov/current/title-42/section-435.603",
 )

@@ -12,7 +12,7 @@
       Change anything that is wrong, then continue.
     </p>
     {% if errors %}
-    <div role="alert" class="alert alert-error text-sm">
+    <div role="alert" class="alert alert-error text-sm" tabindex="-1" autofocus>
       <div>
         <p class="font-semibold">Please check these:</p>
         <ul class="list-disc ml-5">
@@ -27,6 +27,9 @@
       <input type="hidden" name="prior_narrative" value="{{ prior_narrative }}">
       <input type="hidden" name="round_num" value="{{ round_num }}">
       <input type="hidden" name="profile_json" value="{{ profile_json }}">
+      {% if errors.get("monthly_gross_receipts") %}
+      <input type="hidden" name="receipts_checked" value="{{ values.monthly_gross_receipts }}">
+      {% endif %}
       <HouseholdForm :fields="fields" :values="values" :errors="errors"
                      :states="states" :show_more="show_more" />
       <details class="mt-3">

@@ -224,3 +224,109 @@ def test_an_unchanged_form_gives_back_the_same_profile(case):
     built, errors = household_form.build(profile, sent)
     assert not errors
     assert built == profile
+
+
+# --- from review
+
+
+def _built(base: dict, **changes):
+    profile = HouseholdProfile(
+        **{
+            "state": "OH",
+            "household_size": 1,
+            "monthly_gross_income": 2000,
+            **base,
+        }
+    )
+    values = household_form.values(profile)
+    sent = {k: v for k, v in values.items() if v is not False}
+    return household_form.build(profile, {**sent, **changes})
+
+
+def test_correcting_your_age_leaves_no_second_adult():
+    built, errors = _built(
+        {"adult_age": 34, "adult_ages": [34]}, adult_age="66"
+    )
+    assert not errors
+    assert built.adult_ages == [66]
+
+
+def test_a_smaller_household_drops_the_extra_adult_ages():
+    built, errors = _built(
+        {"household_size": 2, "adult_age": 34, "adult_ages": [34, 36]},
+        household_size="1",
+    )
+    assert not errors
+    assert built.adult_ages == [34]
+
+
+def test_an_adult_list_without_your_age_is_questioned():
+    _, errors = _built({"adult_age": 34, "adult_ages": [34]}, adult_ages="50")
+    assert "34" in errors["adult_ages"]
+
+
+def test_new_receipts_ask_whether_the_total_holds_them():
+    built, errors = _built(
+        {"monthly_earned_income": 2000}, monthly_gross_receipts="500"
+    )
+    assert built is None
+    assert "total" in errors["monthly_gross_receipts"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"monthly_gross_receipts": "500", "receipts_checked": "500"},
+        {"monthly_gross_receipts": "500", "monthly_gross_income": "2500"},
+        {"monthly_gross_receipts": "500", "business_structure": "s_corp"},
+    ],
+)
+def test_receipts_are_accepted_once_that_is_settled(changes):
+    _, errors = _built({}, **changes)
+    assert not errors
+
+
+def test_pressing_again_confirms_the_receipts(client, seen):
+    first = confirm_facts(
+        client, _read_back(client), monthly_gross_receipts="500"
+    )
+    assert 'name="receipts_checked" value="500"' in first.text
+    confirm_facts(client, first.text)
+    assert seen.profiles[-1].monthly_gross_receipts == 500
+
+
+def test_the_error_summary_takes_focus(client):
+    """It can be far above the button that was pressed."""
+    resp = confirm_facts(client, _read_back(client), household_size="0")
+    alert = re.search(r'<div[^>]*role="alert"[^>]*>', resp.text).group(0)
+    assert "autofocus" in alert and 'tabindex="-1"' in alert
+
+
+def test_an_adult_age_is_not_taken_as_a_childs():
+    _, errors = _built(
+        {"num_children": 2, "household_size": 3}, child_ages="4, 22"
+    )
+    assert "under 19" in errors["child_ages"]
+
+
+@pytest.mark.parametrize(
+    "ages,line",
+    [
+        ([4, 9, 12], "3 children under 19, ages 4, 9 and 12."),
+        ([5], "3 children under 19, age 5 (others not stated)."),
+        (None, "3 children under 19, ages not stated."),
+    ],
+)
+def test_the_children_line_reads_properly(ages, line):
+    profile = HouseholdProfile(
+        state="OH",
+        household_size=4,
+        monthly_gross_income=1,
+        num_children=3,
+        child_ages=ages,
+    )
+    assert line in household_form.summary(profile)
+
+
+def test_the_pregnancy_rule_says_the_screener_does_not_add_babies(client):
+    assert "does not add expected babies" in _text(_read_back(client))

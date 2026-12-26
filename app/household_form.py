@@ -122,7 +122,12 @@ FIELDS: tuple[Field, ...] = (
             (BusinessStructure.other, "Something else"),
         ),
     ),
-    _money("monthly_gross_receipts", "Business receipts before expenses"),
+    _money(
+        "monthly_gross_receipts",
+        "Business receipts before expenses",
+        "dollars per month; part of your total above, unless your business "
+        "is an S corporation",
+    ),
     _money("monthly_business_expenses", "Business expenses"),
     _money("monthly_w2_wages_from_business", "W-2 salary you pay yourself"),
     _money("monthly_k1_distributions", "K-1 profit paid to you"),
@@ -227,6 +232,33 @@ def _conflicts(facts: Mapping) -> dict[str, str]:
     return errors
 
 
+def _unsettled_receipts(
+    base: HouseholdProfile, facts: Mapping, sent: Mapping
+) -> str | None:
+    """A question to ask when receipts are added or raised but the total
+    is not.
+
+    The total is meant to hold the receipts already, and the engine
+    takes them out of it on that basis, so receipts it never held would
+    make the business income disappear. Sending the same figure again
+    answers the question.
+    """
+    receipts = facts.get("monthly_gross_receipts")
+    if (
+        receipts is None
+        or receipts <= (base.monthly_gross_receipts or 0)
+        or facts.get("monthly_gross_income") != base.monthly_gross_income
+        or facts.get("business_structure") == BusinessStructure.s_corp
+        or facts.get("is_self_employed") is False
+        or sent.get("receipts_checked") == sent.get("monthly_gross_receipts")
+    ):
+        return None
+    return (
+        "Does your total above already include this? If not, change the "
+        "total. If it does, press the button again."
+    )
+
+
 def build(
     base: HouseholdProfile, sent: Mapping
 ) -> tuple[HouseholdProfile | None, dict[str, str]]:
@@ -241,27 +273,65 @@ def build(
             facts[field.name] = _read(field, raw)
         except (ValueError, KeyError) as exc:
             errors[field.name] = str(exc) or "Check this value."
-    errors = errors or _conflicts(facts)
+    if not errors:
+        errors = _conflicts(facts)
+        changed = {
+            name: value
+            for name, value in facts.items()
+            if value != getattr(base, name)
+        }
+        under = CHILD_AGE_LIMIT
+        ages = changed.get("child_ages") or []
+        if any(age >= under for age in ages):
+            errors["child_ages"] = (
+                f"Only ages under {under} go here. Put grown children "
+                "under the ages of all adults."
+            )
+        receipts = _unsettled_receipts(base, facts, sent)
+        if receipts:
+            errors["monthly_gross_receipts"] = receipts
     if errors:
         return None, errors
     try:
-        return HouseholdProfile(**{**base.model_dump(), **facts}), {}
+        profile = HouseholdProfile(**{**base.model_dump(), **facts})
+        # As in a follow-up round: changing one age fact must not leave
+        # the other describing a second, phantom adult.
+        profile = profile.with_adult_ages_reconciled(
+            base, {k: v for k, v in changed.items() if v is not None}
+        )
     except ValidationError as exc:
         return None, {
             str(e["loc"][0]): "Check this value." for e in exc.errors()
         }
+    asker, adults = profile.adult_age, profile.adult_ages
+    room = profile.household_size - profile.num_children
+    if (
+        ("adult_ages" in changed or "adult_age" in changed)
+        and asker is not None
+        and adults
+        and asker not in adults
+        and len(adults) >= room
+    ):
+        return None, {
+            "adult_ages": f"Include your own age ({asker}) here, or change "
+            '"Your age".'
+        }
+    return profile, {}
 
 
 def summary(profile: HouseholdProfile) -> list[str]:
     """What was understood, in plain sentences with units."""
     children = profile.num_children
-    ages = [a for a in profile.child_ages or [] if a < CHILD_AGE_LIMIT]
+    ages = [str(a) for a in profile.child_ages or [] if a < CHILD_AGE_LIMIT]
     if children:
-        stated = (
-            "ages " + " and ".join(map(str, ages))
-            if ages
-            else "ages not stated"
-        )
+        if not ages:
+            stated = "ages not stated"
+        elif len(ages) == 1:
+            stated = f"age {ages[0]}"
+        else:
+            stated = f"ages {', '.join(ages[:-1])} and {ages[-1]}"
+        if ages and len(ages) < children:
+            stated += " (others not stated)"
         noun = "child" if children == 1 else "children"
         kids = f"{children} {noun} under 19, {stated}."
     else:
