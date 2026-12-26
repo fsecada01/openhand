@@ -269,8 +269,9 @@ This population is a known target for scams, so the bar is high:
   after a screening through both the web form and the API.
 - **What leaves the server.** The story goes to Anthropic's Claude to
   read it; Anthropic says it deletes API inputs and outputs within 30
-  days. The web-search provider (Tavily) gets only program names, the
-  state, and a fixed category of help, never your words.
+  days, unless a message is flagged for breaking its usage rules. The
+  web-search provider (Tavily) gets only program names, the state, and
+  a fixed category of help, never your words.
 - **Logs** record which step failed, never the error text or anything
   you typed.
 - **Screening estimates, not decisions.** Only the agency that runs

@@ -2,6 +2,7 @@
 
 import html
 import re
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -60,6 +61,14 @@ def test_no_page_claims_nobody_keeps_the_text():
         for claim in re.finditer("nothing about you", said):
             before = said[max(0, claim.start() - 30) : claim.start()]
             assert "OpenHand" in before, (path, before)
+
+
+def test_the_readme_states_the_same_term_and_exception():
+    readme = Path(__file__).resolve().parent.parent / "README.md"
+    said = " ".join(readme.read_text(encoding="utf-8").split())
+    stated = said[said.index("Anthropic says it deletes") :][:200]
+    assert "within 30 days" in stated
+    assert "flagged for breaking its usage rules" in stated
 
 
 def test_about_and_the_notice_state_the_same_retention_terms():
