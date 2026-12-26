@@ -1,4 +1,4 @@
-{#def prior_narrative, round_num=1, confirm_round=1, headline="Before we show your results", body="did we miss anything?" #}
+{#def prior_narrative, round_num=1, confirm_round=1, headline="Before we show your results", body="did we miss anything?", noncitizen="" #}
 <div class="card bg-base-100 shadow-lg border border-base-300/60">
   <div class="card-body">
     <div class="grid grid-cols-[auto_1fr] gap-3 items-start">
@@ -25,6 +25,7 @@
                 class="textarea textarea-bordered w-full mt-3
                        focus:textarea-primary transition-colors"
                 placeholder="Anything to add? (optional)"></textarea>
+      <CitizenQuestion :noncitizen="noncitizen" />
       <div class="card-actions justify-between items-center mt-3">
         <button type="submit" name="confirmed" value="1" formnovalidate
                 class="btn btn-ghost btn-sm">

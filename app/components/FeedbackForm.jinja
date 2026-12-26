@@ -1,4 +1,4 @@
-{#def prior_narrative, round_num, profile_json="", offer_feedback=True #}
+{#def prior_narrative, round_num, profile_json="", offer_feedback=True, noncitizen="" #}
 {# The post-report follow-up box (or, at the round limit, the
    start-over prompt). Shared by Results and QuestionUpdate so every
    phase-2 response ends with the same affordance.
@@ -22,6 +22,8 @@
       <input type="hidden" name="round_num" value="{{ round_num }}">
       <input type="hidden" name="reported" value="1">
       <input type="hidden" name="profile_json" value="{{ profile_json }}">
+      {# Also inside profile_json; kept apart in case that fails to load. #}
+      <input type="hidden" name="noncitizen" value="{{ noncitizen }}">
       {# `required`: an empty "Update results" click would re-run the
          whole pipeline (intake LLM, engine, explanation LLM, every
          resource search) for an identical report — there's nothing

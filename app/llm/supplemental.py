@@ -48,6 +48,10 @@ Rules:
   receipts at gross.
 - Never include names, phone numbers, or other identifying details in
   any output field.
+- Citizenship: never infer it from a name, language, country of origin,
+  or anything else. Report it only from a plain statement. "I am a
+  citizen" says nothing about the others; answer "no" only when the
+  person says everyone in the household is a citizen.
 """
 
 

@@ -50,6 +50,11 @@
         <p class="text-sm mt-2 p-2 rounded border-l-2 border-warning
                   bg-warning/10" data-caveat="{{ caveat.code }}">
           {{ caveat.text }}
+          {% if caveat.help_url %}
+          <a class="link block mt-1" href="{{ caveat.help_url }}"
+             target="_blank" rel="noopener">Find free legal help
+            &rarr;</a>
+          {% endif %}
         </p>
         {% endfor %}
         {% if d.estimated_benefit %}
