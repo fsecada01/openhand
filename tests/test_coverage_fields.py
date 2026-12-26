@@ -92,8 +92,8 @@ def test_snap_over_the_first_limit_did_not_estimate_deductions():
     det = _result(
         "snap", monthly_gross_income=9_000, has_elderly_or_disabled=False
     )
-    assert "gross income limit" in _text(det.modeled)
-    assert "deductions" not in _text(det.modeled)
+    assert "first income limit" in _text(det.modeled)
+    assert "second income limit" not in _text(det.modeled)
 
 
 def test_snap_lists_the_costs_it_was_given():
@@ -179,6 +179,38 @@ def test_snap_says_medical_costs_were_left_out_for_younger_households():
         "snap", has_elderly_or_disabled=False, monthly_medical_expenses=300
     )
     assert "medical costs (they only count" in _text(det.not_modeled)
+
+
+def test_medicaid_work_rule_wording_stays_true_after_2027_begins():
+    det = _result("medicaid_adult")
+    assert "due to start" not in _text(det.not_modeled)
+
+
+def test_a_combined_snap_result_keeps_elderly_only_checks_conditional():
+    det = _result("snap", monthly_gross_income=3_800)
+    assert det.status.value == "possibly_eligible"
+    assert "medical costs for a member" not in _text(det.modeled)
+    assert "after snap takes off" not in _text(det.modeled)
+    assert "in case that's you" in _text(det.modeled)
+
+
+def test_medicare_does_not_claim_to_know_about_ssdi_nobody_mentioned():
+    det = _result("medicare_disability", has_als_or_esrd=True)
+    assert "whether you get ssdi" not in _text(det.modeled)
+    assert "none was mentioned" in _text(det.not_modeled)
+
+
+@pytest.mark.parametrize("program", ["medicare_disability", "eitc"])
+def test_stated_ages_that_are_not_yours_are_not_called_unsaid(program):
+    det = _result(program, adult_ages=[70, 72], receives_ssdi=True)
+    assert "your age (you didn't say" not in _text(det.not_modeled)
+    assert "which age is yours" in _text(det.not_modeled)
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_snap_lists_the_age_and_disability_answer_it_used(answer):
+    det = _result("snap", has_elderly_or_disabled=answer)
+    assert "60 or older or has a disability" in _text(det.modeled)
 
 
 # --- API and explain pass --------------------------------------------

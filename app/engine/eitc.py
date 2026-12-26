@@ -32,6 +32,10 @@ _INVESTMENT = "Your investment income against the IRS limit"
 _NO_INVESTMENT = "Investment income (you didn't share any)"
 _AGE = "Your age, because you have no qualifying children"
 _NO_AGE = "Your age (you didn't say, and it matters without children)"
+_WHICH_AGE = (
+    "Your age (we couldn't tell which age is yours, and it matters "
+    "without children)"
+)
 _TOTAL = (
     "Your yearly income against the IRS limit for your number of "
     "children and filing status"
@@ -251,7 +255,8 @@ def _screen_on_earned(
     if kids == 0:
         lo, hi = t.EITC_CHILDLESS_AGE_RANGE
         if profile.adult_age is None:
-            checked = checked.plus(not_modeled=(_NO_AGE,))
+            missing = _WHICH_AGE if profile.adult_ages else _NO_AGE
+            checked = checked.plus(not_modeled=(missing,))
         else:
             checked = checked.plus((_AGE,))
         if profile.adult_age is not None and not (

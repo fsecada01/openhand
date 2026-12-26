@@ -32,7 +32,7 @@ META = {
             "Savings or property",
             "Health coverage you have now",
             _TAX_HOUSEHOLD,
-            "New work rules for some adults, due to start in 2027",
+            "Work rules for some adults that start in 2027",
         )
     ),
     CHILDREN[0]: Coverage(
@@ -56,16 +56,17 @@ META = {
 }
 _EXPANDED = "Whether your state has expanded Medicaid to adults"
 _ADULT_INCOME = (
-    "Your household size and monthly income against the 138% of poverty limit"
+    "Your household size and monthly income against the income limit "
+    "(138% of the poverty line)"
 )
 _NO_INCOME = "Your income (your state's adult rules don't turn on it here)"
 _CHILD_INCOME = (
-    "Your household size and monthly income against national Medicaid "
-    "and CHIP ranges"
+    "Your household size and monthly income against the usual Medicaid "
+    "and CHIP limits across states"
 )
 _PREGNANT_INCOME = (
-    "Your household size and monthly income against national pregnancy "
-    "Medicaid ranges"
+    "Your household size and monthly income against the usual pregnancy "
+    "Medicaid limits across states"
 )
 
 

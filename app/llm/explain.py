@@ -52,8 +52,8 @@ def explain(
 ) -> Explanation:
     payload = {
         "household": profile.model_dump(mode="json"),
-        # The coverage lists are shown to the person as written by the
-        # engine; the model has nothing to add to them.
+        # The coverage lists are for the person to read as the engine
+        # wrote them; the model has nothing to add to them.
         "determinations": [
             d.model_dump(mode="json", exclude={"modeled", "not_modeled"})
             for d in determinations

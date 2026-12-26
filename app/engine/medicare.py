@@ -35,6 +35,8 @@ _MONTHS = "How many months you have had SSDI"
 _NO_MONTHS = "How long you have had SSDI (you didn't say)"
 _PATH = "Whether the SSDI path is worth a look"
 _NO_AGE = "Your age (you didn't say)"
+_WHICH_AGE = "Your age (we couldn't tell which age is yours)"
+_NO_SSDI = "Whether you get SSDI (none was mentioned)"
 
 
 def _det(
@@ -59,7 +61,8 @@ def screen(profile: HouseholdProfile) -> Determination | None:
     # Every path reads the age first, so each result says whether it had it.
     checked = coverage_of(det)
     if profile.adult_age is None:
-        checked = checked.plus(not_modeled=(_NO_AGE,))
+        missing = _WHICH_AGE if profile.adult_ages else _NO_AGE
+        checked = checked.plus(not_modeled=(missing,))
     else:
         checked = checked.plus((_AGE,))
     return with_coverage(det, checked)
@@ -98,7 +101,8 @@ def _screen_path(profile: HouseholdProfile) -> Determination | None:
                 "24-month wait, but you need to apply through Social "
                 "Security to start them.",
             ],
-            Coverage((_ALS_ESRD, _SSDI)),
+            # `receives_ssdi` is False when nobody mentioned it.
+            Coverage((_ALS_ESRD,), (_NO_SSDI,)),
         )
 
     if profile.receives_ssdi:

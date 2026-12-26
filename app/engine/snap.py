@@ -45,19 +45,23 @@ META = Coverage(
         "Immigration status",
         "Rules for students",
         "Who buys and cooks food together",
-        "Your state's standard utility amount (only costs you share count)",
+        "Your state's set utility amount (we only count bills you share)",
         "Child support you pay",
         "Higher income limits that some states use",
-        "Penalties, strikes and other disqualifications",
+        "Strikes, past penalties and other rules that can block help",
         "The proof and interview the office will ask for",
         "Hours you work, and areas where the 3-month work rule is waived",
     )
 )
 _SIZE = "How many people are in your household"
-_GROSS = "Your monthly income before taxes against the gross income limit"
+_GROSS = "Your monthly income before taxes against the first income limit"
 _NET = (
-    "An estimate of your income after SNAP's deductions against the net "
+    "Your income after SNAP takes off some costs, against the second "
     "income limit"
+)
+_IF_ELDERLY = (
+    "The rules for a home with someone 60 or older or disabled, in "
+    "case that's you"
 )
 _ELDERLY = "Whether anyone is 60 or older or has a disability"
 _NO_ELDERLY = (
@@ -237,7 +241,8 @@ def _assess(
     Returns the determination and the estimated net income.
     """
 
-    checked = META.plus(*_savings_coverage(profile)).plus((_SIZE,))
+    # `_unasked` takes `_ELDERLY` back out when the flag was assumed.
+    checked = META.plus(*_savings_coverage(profile)).plus((_SIZE, _ELDERLY))
 
     def _det(status, reasons, benefit=None, coverage=None):
         if coverage is None:
@@ -289,7 +294,7 @@ def _assess(
     # Households with an elderly (60+) or disabled member skip the
     # gross test and are judged on net income alone.
     if elderly:
-        checked = with_net.plus((_ELDERLY,))
+        checked = with_net
         net_text, limit_text = _money_pair(est_net, net_limit)
         if est_net <= net_limit:
             return (
@@ -437,7 +442,7 @@ def _screen_known(
                 f"${profile.liquid_assets:,.0f} are above the "
                 f"${asset_limit:,} limit for this household.",
             ],
-            META.plus((_SAVINGS,), (_SAVINGS_DECIDED,)),
+            META.plus((_ELDERLY, _SAVINGS), (_SAVINGS_DECIDED,)),
         )
 
     basis = _income_basis(profile)
@@ -603,11 +608,9 @@ def _screen_status(
         year,
         Status.possibly_eligible,
         [*base_reasons, note],
-        # Both readings ran: the elderly one is the fuller check.
-        Coverage(
-            coverage_of(general).plus(coverage_of(elderly).modeled).modeled,
-            coverage_of(elderly).not_modeled,
-        ),
+        # The elderly reading's extra checks apply only if the household
+        # has such a member, so don't list them as checks of this one.
+        coverage_of(general).plus((_IF_ELDERLY,)),
         elderly.estimated_benefit,
     )
 
