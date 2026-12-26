@@ -251,3 +251,7 @@ def test_mixed_separators_do_not_hide_a_number(secret):
 )
 def test_round_pay_lists_and_ranges_survive(text):
     assert scrub(text) == text
+
+
+def test_a_quote_before_an_address_is_kept():
+    assert scrub("mail 'jo@x.com' now") == "mail '[email removed]' now"

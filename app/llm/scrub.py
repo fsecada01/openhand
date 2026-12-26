@@ -122,7 +122,7 @@ def _cards(match: re.Match[str]) -> str:
 _RULES = [
     # Lengths are bounded so a long message can't slow the match down.
     (
-        r"[\w.+%'\u2019-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+",
+        r"[\w.+%-][\w.+%'\u2019-]{0,63}@[\w-]{1,63}(?:\.[\w-]{1,63})+",
         "[email removed]",
     ),
     (
