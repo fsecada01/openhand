@@ -15,17 +15,16 @@
 } %}
 {# What the screen looked at and what it left out. Used twice: in the
    collapsible on screen, and again for paper, because a closed
-   <details> does not print. `copy` keeps the element ids unique. #}
-{% macro coverage_lists(copy) %}
-  {% for key, title, items, empty in [
-       ("checked", "We checked", d.modeled, "Nothing for this result."),
-       ("skipped", "We did not check", d.not_modeled, "Nothing listed."),
+   <details> does not print. No element ids here: follow-up rounds
+   append more cards to the same page. #}
+{% macro coverage_lists() %}
+  {% for title, items, empty in [
+       ("We checked", d.modeled, "Nothing for this result."),
+       ("We did not check", d.not_modeled, "Nothing listed."),
      ] %}
-  <p class="font-medium mt-2" id="{{ d.program }}-{{ key }}-{{ copy }}">
-    {{ title }}
-  </p>
+  <p class="font-medium mt-2">{{ title }}</p>
   <ul class="list-disc ml-5"
-      aria-labelledby="{{ d.program }}-{{ key }}-{{ copy }}">
+      aria-label="{{ title }} for {{ d.program_name }}">
     {% for item in items %}<li>{{ item }}</li>
     {% else %}<li>{{ empty }}</li>{% endfor %}
   </ul>
@@ -80,10 +79,10 @@
             What we checked and didn't check
             <span class="sr-only">for {{ d.program_name }}</span>
           </summary>
-          {{ coverage_lists("screen") }}
+          {{ coverage_lists() }}
         </details>
         <div class="print-only text-sm mt-2" data-coverage-print>
-          {{ coverage_lists("print") }}
+          {{ coverage_lists() }}
         </div>
       </div>
     </div>

@@ -68,15 +68,18 @@ def test_the_print_copy_shows_only_on_paper():
 
 
 def test_screen_readers_can_tell_the_sections_apart():
-    results = _everything()
-    html = "".join(_card(det) for det in results)
-    for det in results:
-        assert f"for {escape(det.program_name)}" in _screen_part(_card(det))
-    labels = re.findall(r'aria-labelledby="([^"]+)"', html)
-    ids = re.findall(r'\sid="([^"]+)"', html)
-    assert labels
-    assert set(labels) <= set(ids)
-    assert len(ids) == len(set(ids))
+    for det in _everything():
+        section = _screen_part(_card(det))
+        name = escape(det.program_name)
+        assert f"for {name}</span>" in section
+        assert f'aria-label="We checked for {name}"' in section
+        assert f'aria-label="We did not check for {name}"' in section
+
+
+def test_results_can_be_appended_twice_without_clashing():
+    # A follow-up round appends a second set of cards to the same page.
+    for det in _everything():
+        assert not re.search(r"\sid=", _card(det)), det.program
 
 
 def test_a_result_that_checked_nothing_says_so():
