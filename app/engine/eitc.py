@@ -5,7 +5,12 @@ the tax year whose return the household will file next.
 """
 
 from app.engine import thresholds as t
-from app.engine.coverage import Coverage, coverage_of, with_coverage
+from app.engine.coverage import (
+    Coverage,
+    coverage_of,
+    income_left_out,
+    with_coverage,
+)
 from app.schemas import (
     Determination,
     FilingStatus,
@@ -219,7 +224,7 @@ def _screen_on_earned(
         )
 
     kids = min(profile.num_children, 3)
-    checked = Coverage((_WORK,))
+    checked = Coverage((_WORK,), income_left_out(profile))
     if profile.annual_investment_income is None:
         checked = checked.plus(not_modeled=(_NO_INVESTMENT,))
     else:
@@ -272,7 +277,9 @@ def _screen_on_earned(
     # The credit phases out on AGI or earned income, whichever is
     # larger (26 U.S.C. 32(a)(2)(B)), so the limit applies to both.
     phaseout_income = max(annual, annual_earned)
-    filing = "married filing jointly" if is_mfj else "a single filer"
+    filing = (
+        "married filing jointly" if is_mfj else "someone not filing jointly"
+    )
     checked = checked.plus((f"{_TOTAL}, as {filing}",))
     if phaseout_income > limit:
         return _det(

@@ -8,7 +8,7 @@ state-specific — results between bands report possibly_eligible.
 """
 
 from app.engine import thresholds as t
-from app.engine.coverage import Coverage, with_coverage
+from app.engine.coverage import Coverage, income_left_out, with_coverage
 from app.schemas import Determination, HouseholdProfile, Status
 
 APPLY_URL = "https://www.healthcare.gov/medicaid-chip/"
@@ -151,6 +151,7 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
                 f"{profile.household_size} people in {profile.state}.",
             ],
             (_EXPANDED, _ADULT_INCOME),
+            income_left_out(profile),
         )
 
     return _det(
@@ -164,6 +165,7 @@ def screen_adult(profile: HouseholdProfile) -> Determination:
             "coverage at healthcare.gov.",
         ],
         (_EXPANDED, _ADULT_INCOME),
+        income_left_out(profile),
     )
 
 
@@ -202,6 +204,7 @@ def screen_children(profile: HouseholdProfile) -> Determination | None:
         status,
         reasons,
         (_CHILD_INCOME,),
+        income_left_out(profile),
     )
 
 
@@ -237,4 +240,5 @@ def screen_pregnant(profile: HouseholdProfile) -> Determination | None:
         status,
         reasons,
         (_PREGNANT_INCOME,),
+        income_left_out(profile),
     )

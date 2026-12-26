@@ -321,10 +321,48 @@ def test_medicaid_says_the_screener_did_not_compare_income():
 @pytest.mark.parametrize(
     "overrides, words",
     [
-        ({}, "as a single filer"),
+        ({}, "as someone not filing jointly"),
+        (
+            dict(filing_status="head_of_household"),
+            "as someone not filing jointly",
+        ),
         (dict(filing_status="married_joint"), "as married filing jointly"),
     ],
 )
 def test_eitc_names_the_filing_status_it_used(overrides, words):
     det = _result("eitc", num_children=1, **overrides)
     assert words in _text(det.modeled)
+
+
+def test_snap_either_way_no_still_lists_what_applies_to_everyone():
+    det = _result(
+        "snap", monthly_gross_income=9_000, monthly_medical_expenses=300
+    )
+    assert det.status.value == "likely_ineligible"
+    checked = _text(det.modeled)
+    assert "first income limit" in checked
+    assert "in case that's you" in checked
+    assert "medical costs for a member" not in checked
+    assert "net income limit" not in checked
+    assert "first income limit)" not in _text(det.not_modeled)
+
+
+def test_snap_either_way_result_counts_household_size():
+    det = _result("snap", state="TN", liquid_assets=4_000)
+    assert "how many people" in _text(det.modeled)
+
+
+@pytest.mark.parametrize(
+    "program", ["snap", "medicaid_adult", "medicaid_chip_children", "eitc"]
+)
+def test_s_corp_results_say_other_household_income_was_left_out(program):
+    owner = dict(
+        num_children=1,
+        is_self_employed=True,
+        business_structure="s_corp",
+        monthly_w2_wages_from_business=1_000,
+    )
+    det = _result(program, **owner)
+    assert "besides your s-corp pay" in _text(det.not_modeled)
+    plain = _result(program, num_children=1)
+    assert "s-corp" not in _text(plain.not_modeled)

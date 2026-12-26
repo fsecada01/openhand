@@ -27,7 +27,12 @@ self-employed.
 from typing import NamedTuple
 
 from app.engine import thresholds as t
-from app.engine.coverage import Coverage, coverage_of, with_coverage
+from app.engine.coverage import (
+    Coverage,
+    coverage_of,
+    income_left_out,
+    with_coverage,
+)
 from app.schemas import (
     CHILD_AGE_LIMIT,
     Caveat,
@@ -73,7 +78,8 @@ _NO_ELDERLY = (
 )
 _AGE_NOT_USED = (
     "Whether anyone is 60 or older or has a disability (this screen "
-    "needs that answered directly, and didn't use the age you gave)"
+    "needs that answered directly, and didn't use the age you gave to "
+    "decide it)"
 )
 _SAVINGS = "Your cash and bank savings against your state's limit"
 _NO_SAVINGS = (
@@ -255,7 +261,9 @@ def _assess(
     """
 
     # `_unasked` takes `_ELDERLY` back out when the flag was assumed.
-    checked = META.plus(*_savings_coverage(profile)).plus((_SIZE, _ELDERLY))
+    checked = META.plus(*_savings_coverage(profile)).plus(
+        (_SIZE, _ELDERLY), income_left_out(profile)
+    )
 
     def _det(status, reasons, benefit=None, coverage=None):
         if coverage is None:
@@ -540,7 +548,7 @@ def _either_way(general: Coverage, elderly: Coverage) -> Coverage:
         if x not in (_SAVINGS_DECIDED, _GROSS_DECIDED)
     )
     return Coverage(general.modeled, missed).plus(
-        (_IF_ELDERLY,), elderly.not_modeled
+        (_SIZE, _IF_ELDERLY), elderly.not_modeled
     )
 
 
@@ -590,7 +598,11 @@ def _screen_status(
             and profile.liquid_assets is not None
             and profile.liquid_assets > year.asset_limit_elderly_disabled
         )
-        return general if assets_fail_under_both else elderly
+        if assets_fail_under_both:
+            return general
+        return with_coverage(
+            elderly, _either_way(coverage_of(general), coverage_of(elderly))
+        )
     if profile.has_disability:
         note = (
             "You mentioned a disability. SNAP counts someone as "
