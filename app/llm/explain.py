@@ -11,6 +11,7 @@ import json
 import logging
 
 from app import config
+from app.llm import guard
 from app.llm.client import get_client
 from app.logging_utils import log_api_call
 from app.schemas import Determination, Explanation, HouseholdProfile
@@ -33,13 +34,19 @@ Hard rules:
   program's section in plain words and keep its certainty ("applies"
   versus "may apply"). Never drop, soften, or contradict a caveat, and
   never let it change the status you describe.
+- Never state that the person qualifies or is eligible; say they
+  may qualify, or that it looks like a strong match. Use a dollar
+  amount only if it appears in the input, unchanged; never add up,
+  convert or round one. A summary that breaks either rule is thrown
+  away.
 - These are screening estimates, not decisions — only the agency that
   runs each program can decide. Say this once, simply, in the intro
   or closing — not repeated per program.
-- One section per program in `sections`, heading = the program's
-  display name. Each section's `points`: what the result means in
-  plain language, then the single next step (mention the apply link
-  exists, the UI renders the actual link itself).
+- One section per program in `sections`, heading = that program's
+  `program_name`, exactly. Leave none out. Each section's
+  `points`: what the result means in plain language, then the single
+  next step (mention the apply link exists, the UI renders the actual
+  link itself).
 - `closing`: note that local mutual aid networks remain a great
   resource alongside these programs — this tool adds options, it
   doesn't replace community help.
@@ -71,4 +78,6 @@ def explain(
             ],
             output_format=Explanation,
         )
-    return response.parsed_output
+    # Raises rather than returning prose that contradicts the engine;
+    # both callers already fall back to the result cards alone.
+    return guard.check(response.parsed_output, determinations, profile)
