@@ -74,6 +74,37 @@
           Estimated benefit: {{ d.estimated_benefit }}
         </p>
         {% endif %}
+        {# A "no" here is an estimate, and people give up on it. The
+           tax credit differs: claiming it wrongly on a return can bar
+           a household from it for years. #}
+        {% if d.status.value in ("likely_ineligible", "undetermined") %}
+        <div class="text-sm mt-2 p-2 rounded border border-base-300"
+             data-apply-anyway>
+          {% if d.program == "eitc" %}
+          <p class="font-medium">This is not the last word</p>
+          <p>
+            This tool does not decide. A free tax helper can check your
+            case. Claim this credit on your tax return only if you meet
+            the IRS rules.
+          </p>
+          <a class="link" href="{{ d.apply_url }}" target="_blank"
+             rel="noopener">Read the IRS rules</a>
+          {% else %}
+          <p class="font-medium">
+            {{ "You can apply even if this says no"
+               if d.status.value == "likely_ineligible"
+               else "You can apply even if we can't tell" }}
+          </p>
+          <p>
+            This tool does not decide. Only the office that runs the
+            program can say yes or no. If you apply, give true answers.
+          </p>
+          <a class="link" href="{{ d.apply_url }}" target="_blank"
+             rel="noopener">Start an application
+            <span class="sr-only">for {{ d.program_name }}</span></a>
+          {% endif %}
+        </div>
+        {% endif %}
         <details class="text-sm mt-2 print-hide">
           <summary class="cursor-pointer link link-hover">
             What we checked and didn't check
