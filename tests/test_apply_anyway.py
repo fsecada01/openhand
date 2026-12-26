@@ -6,7 +6,7 @@ from datetime import date
 from markupsafe import escape
 
 from app.engine.runner import evaluate
-from app.schemas import Determination, HouseholdProfile, Status
+from app.schemas import Caveat, Determination, HouseholdProfile, Status
 from app.ui import catalog
 
 NOT_ELIGIBLE = (
@@ -94,3 +94,26 @@ def test_the_tax_credit_note_says_where_to_get_help():
         assert "only if you meet the IRS rules" in note
         assert "800-906-9887" in note
         assert "free-tax-return-preparation" in note
+
+
+def test_a_result_withheld_for_immigration_does_not_say_apply():
+    """#5 withholds SNAP and Medicaid and sends the person to legal help
+    first; this note must not tell them the opposite."""
+    det = next(d for d, _ in _cards("snap"))
+    withheld = det.model_copy(
+        update={
+            "status": Status.undetermined,
+            "caveats": [
+                Caveat(
+                    code="immigration_category",
+                    certainty="may_apply",
+                    text="Immigration status can change this.",
+                )
+            ],
+        }
+    )
+    note = _note(withheld)
+    assert "You can apply" not in note
+    assert "How to apply" not in note
+    assert "free legal" in note
+    assert "give true answers" in note
