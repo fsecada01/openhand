@@ -11,6 +11,7 @@ categories, so this screen also surfaces the SSDI pathway itself when
 someone reports a disability but no SSDI income.
 """
 
+from app.engine.coverage import Coverage, coverage_of, with_coverage
 from app.schemas import Determination, HouseholdProfile, Status
 
 APPLY_URL = "https://www.ssa.gov/medicare/sign-up"
@@ -18,9 +19,30 @@ SOURCE_URL = "https://www.medicare.gov/basics/get-started-with-medicare"
 DATA_VINTAGE = "Statutory rule (24-month SSDI waiting period)"
 WAITING_MONTHS = 24
 
+META = Coverage(
+    not_modeled=(
+        "Your work history, which Social Security checks",
+        "Citizenship or residency rules",
+        "Social Security's medical decision about a disability",
+        "Help with paying Medicare costs",
+        "Anyone else's age (only the person asking is checked)",
+    )
+)
+_AGE = "Whether the person asking is 65 or older"
+_SSDI = "Whether you get SSDI"
+_ALS_ESRD = "That you mentioned ALS or kidney failure"
+_MONTHS = "How many months you have had SSDI"
+_NO_MONTHS = "How long you have had SSDI (you didn't say)"
+_PATH = "Whether the SSDI path is worth a look"
+_NO_AGE = "Your age (you didn't say)"
+_WHICH_AGE = "Your age (we couldn't tell which age is yours)"
+_NO_SSDI = "Whether you get SSDI (none was counted)"
 
-def _det(status: Status, reasons: list[str]) -> Determination:
-    return Determination(
+
+def _det(
+    status: Status, reasons: list[str], coverage: Coverage
+) -> Determination:
+    det = Determination(
         program="medicare_disability",
         program_name="Medicare (disability pathway)",
         status=status,
@@ -29,9 +51,24 @@ def _det(status: Status, reasons: list[str]) -> Determination:
         data_vintage=DATA_VINTAGE,
         source_url=SOURCE_URL,
     )
+    return with_coverage(det, META.plus(*coverage))
 
 
 def screen(profile: HouseholdProfile) -> Determination | None:
+    det = _screen_path(profile)
+    if det is None:
+        return None
+    # Every path reads the age first, so each result says whether it had it.
+    checked = coverage_of(det)
+    if profile.adult_age is None:
+        missing = _WHICH_AGE if profile.adult_ages else _NO_AGE
+        checked = checked.plus(not_modeled=(missing,))
+    else:
+        checked = checked.plus((_AGE,))
+    return with_coverage(det, checked)
+
+
+def _screen_path(profile: HouseholdProfile) -> Determination | None:
     age = profile.adult_age
 
     if age is not None and age >= 65:
@@ -41,6 +78,7 @@ def screen(profile: HouseholdProfile) -> Determination | None:
                 "At 65 or older you qualify for Medicare by age, "
                 "regardless of disability status.",
             ],
+            Coverage(),
         )
 
     if profile.has_als_or_esrd:
@@ -53,6 +91,7 @@ def screen(profile: HouseholdProfile) -> Determination | None:
                     "With end-stage renal disease, coverage is based "
                     "on dialysis or transplant dates.",
                 ],
+                Coverage((_ALS_ESRD, _SSDI)),
             )
         return _det(
             Status.possibly_eligible,
@@ -62,6 +101,8 @@ def screen(profile: HouseholdProfile) -> Determination | None:
                 "24-month wait, but you need to apply through Social "
                 "Security to start them.",
             ],
+            # `receives_ssdi` is False when nobody mentioned it.
+            Coverage((_ALS_ESRD,), (_NO_SSDI,)),
         )
 
     if profile.receives_ssdi:
@@ -75,6 +116,7 @@ def screen(profile: HouseholdProfile) -> Determination | None:
                     "two years or more, you are likely already "
                     "enrolled or eligible now.",
                 ],
+                Coverage((_SSDI,), (_NO_MONTHS,)),
             )
         if months >= WAITING_MONTHS:
             return _det(
@@ -85,6 +127,7 @@ def screen(profile: HouseholdProfile) -> Determination | None:
                     "enrollment is automatic (check for your card or "
                     "contact Social Security if it hasn't arrived).",
                 ],
+                Coverage((_SSDI, _MONTHS)),
             )
         remaining = WAITING_MONTHS - months
         return _det(
@@ -96,6 +139,7 @@ def screen(profile: HouseholdProfile) -> Determination | None:
                 "Until then, Medicaid or Marketplace coverage can "
                 "bridge the gap (see the results above).",
             ],
+            Coverage((_SSDI, _MONTHS)),
         )
 
     if profile.has_elderly_or_disabled:
@@ -115,6 +159,6 @@ def screen(profile: HouseholdProfile) -> Determination | None:
                 "conditions SSA's own disability listings recognize "
                 "— that can support an SSDI application.",
             )
-        return _det(Status.undetermined, reasons)
+        return _det(Status.undetermined, reasons, Coverage((_PATH,)))
 
     return None

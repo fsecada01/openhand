@@ -5,6 +5,12 @@ the tax year whose return the household will file next.
 """
 
 from app.engine import thresholds as t
+from app.engine.coverage import (
+    Coverage,
+    coverage_of,
+    income_left_out,
+    with_coverage,
+)
 from app.schemas import (
     Determination,
     FilingStatus,
@@ -16,6 +22,32 @@ APPLY_URL = (
     "https://www.irs.gov/credits-deductions/individuals/"
     "earned-income-tax-credit"
 )
+
+META = Coverage(
+    not_modeled=(
+        "Social Security numbers and immigration status",
+        "Rules for married people who file separately",
+        "Any state earned income credit",
+        "Whether someone else can claim you as a dependent",
+        "The exact amount your tax return will show",
+    )
+)
+_WORK = "Whether you have income from work"
+_INVESTMENT = "Your investment income against the IRS limit"
+_NO_INVESTMENT = "Investment income (you didn't share any)"
+_AGE = "Your age, because you have no qualifying children"
+_NO_AGE = "Your age (you didn't say, and it matters without children)"
+_WHICH_AGE = (
+    "Your age (we couldn't tell which age is yours, and it matters "
+    "without children)"
+)
+_TOTAL = "Your yearly income against the IRS limit for your number of children"
+_AMOUNT = "An estimate of the credit amount"
+_CHILD_TESTS = (
+    "Each child's relationship, residency and age tests, including "
+    "students under 24 and children with disabilities"
+)
+_NO_SPLIT = "How much of your income is from work (you didn't say)"
 
 
 def estimate_credit(
@@ -77,8 +109,8 @@ def _children(kids: int) -> str:
     return f"{kids} qualifying children"
 
 
-def _det(year: t.EitcYear, status, reasons, benefit=None):
-    return Determination(
+def _det(year: t.EitcYear, status, reasons, coverage, benefit=None):
+    det = Determination(
         program="eitc",
         program_name="Earned Income Tax Credit (EITC)",
         status=status,
@@ -88,9 +120,20 @@ def _det(year: t.EitcYear, status, reasons, benefit=None):
         data_vintage=year.vintage,
         source_url=year.source_url,
     )
+    return with_coverage(det, META.plus(*coverage))
 
 
 def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
+    det = _screen_readings(profile, year)
+    if profile.monthly_earned_income is None and not profile.s_corp_pay_stated:
+        checked = coverage_of(det).plus(not_modeled=(_NO_SPLIT,))
+        return with_coverage(det, checked)
+    return det
+
+
+def _screen_readings(
+    profile: HouseholdProfile, year: t.EitcYear
+) -> Determination:
     # S-Corp with wages or K-1 stated: only W-2 wages count as earned
     # income (K-1 distributions are explicitly excluded by the IRS).
     # Sole proprietor/1099: net profit ADDED to other earned income,
@@ -143,6 +186,7 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
             return "no credit"
         return f"about ${estimate_credit(bracket, earned, annual, is_mfj):,}"
 
+    both = coverage_of(det).plus(*coverage_of(alt))
     return _det(
         year,
         status,
@@ -156,6 +200,7 @@ def screen(profile: HouseholdProfile, year: t.EitcYear) -> Determination:
             f"the business profit is earned, it is {credit(floor)}.",
             "Tell us how much of it is from work to firm this up.",
         ],
+        both,
         det.estimated_benefit or alt.estimated_benefit,
     )
 
@@ -175,7 +220,17 @@ def _screen_on_earned(
                 "The EITC requires income from work (a job or "
                 "self-employment) during the tax year.",
             ],
+            Coverage((_WORK,), income_left_out(profile)),
         )
+
+    kids = min(profile.num_children, 3)
+    checked = Coverage((_WORK,), income_left_out(profile))
+    if profile.annual_investment_income is None:
+        checked = checked.plus(not_modeled=(_NO_INVESTMENT,))
+    else:
+        checked = checked.plus((_INVESTMENT,))
+    if kids > 0:
+        checked = checked.plus(not_modeled=(_CHILD_TESTS,))
 
     invest = profile.annual_investment_income or 0
     if invest > year.investment_income_limit:
@@ -186,9 +241,9 @@ def _screen_on_earned(
                 f"Investment income ${invest:,.0f} is over the "
                 f"${year.investment_income_limit:,} limit.",
             ],
+            checked,
         )
 
-    kids = min(profile.num_children, 3)
     bracket = year.brackets[kids]
     is_mfj = profile.filing_status == FilingStatus.married_joint
     limit = (
@@ -201,6 +256,11 @@ def _screen_on_earned(
 
     if kids == 0:
         lo, hi = t.EITC_CHILDLESS_AGE_RANGE
+        if profile.adult_age is None:
+            missing = _WHICH_AGE if profile.adult_ages else _NO_AGE
+            checked = checked.plus(not_modeled=(missing,))
+        else:
+            checked = checked.plus((_AGE,))
         if profile.adult_age is not None and not (
             lo <= profile.adult_age <= hi
         ):
@@ -211,11 +271,16 @@ def _screen_on_earned(
                     "Without qualifying children, the EITC requires "
                     f"the filer to be {lo}-{hi} years old.",
                 ],
+                checked,
             )
 
     # The credit phases out on AGI or earned income, whichever is
     # larger (26 U.S.C. 32(a)(2)(B)), so the limit applies to both.
     phaseout_income = max(annual, annual_earned)
+    filing = (
+        "married filing jointly" if is_mfj else "someone not filing jointly"
+    )
+    checked = checked.plus((f"{_TOTAL}, as {filing}",))
     if phaseout_income > limit:
         return _det(
             year,
@@ -224,6 +289,7 @@ def _screen_on_earned(
                 f"Estimated annual income ${phaseout_income:,.0f} is above "
                 f"the ${limit:,} limit for {_children(kids)}.",
             ],
+            checked,
         )
 
     estimate = estimate_credit(bracket, annual_earned, annual, is_mfj)
@@ -236,7 +302,9 @@ def _screen_on_earned(
                 "the top of the phaseout range, where the credit works out "
                 "to $0.",
             ],
+            checked,
         )
+    checked = checked.plus((_AMOUNT,))
     benefit = (
         f"about ${estimate:,} when you file your tax return "
         f"(the most for {_children(kids)} is ${bracket.max_credit:,})"
@@ -265,5 +333,5 @@ def _screen_on_earned(
             "Note: with no qualifying children you must be 25-64 "
             "years old to claim it."
         )
-        return _det(year, Status.possibly_eligible, reasons, benefit)
-    return _det(year, Status.likely_eligible, reasons, benefit)
+        return _det(year, Status.possibly_eligible, reasons, checked, benefit)
+    return _det(year, Status.likely_eligible, reasons, checked, benefit)
