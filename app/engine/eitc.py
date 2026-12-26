@@ -335,3 +335,15 @@ def _screen_on_earned(
         )
         return _det(year, Status.possibly_eligible, reasons, checked, benefit)
     return _det(year, Status.likely_eligible, reasons, checked, benefit)
+
+
+# Who this program counts as the household, shown at read-back.
+HOUSEHOLD = (
+    "EITC",
+    (
+        "Counts qualifying children, not everyone in the home: the "
+        "child must meet IRS tests for relationship, age and where they "
+        "lived."
+    ),
+    "https://www.irs.gov/credits-deductions/individuals/earned-income-tax-credit/qualifying-child-rules",
+)

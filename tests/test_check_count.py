@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlmodel import SQLModel
 
 from app import check_count
+from tests.readback import confirm_facts
 from tests.test_privacy import PERSONAL_VALUES, STORY, _stub_llm
 
 TODAY = date(2026, 12, 10)
@@ -107,9 +108,10 @@ def test_a_count_run_across_midnight_describes_one_window(
 def _post(client, path):
     if path.startswith("/api"):
         return client.post(path, json={"narrative": STORY})
-    return client.post(
+    resp = client.post(
         path, data={"narrative": STORY, "round_num": 2, "confirmed": "1"}
     )
+    return confirm_facts(client, resp.text)
 
 
 @pytest.mark.parametrize("path", ["/api/v1/screen", "/screen"])
@@ -150,10 +152,12 @@ def test_only_the_first_report_of_a_check_counts(monkeypatch, tmp_engine):
         assert "SNAP" not in resp.text
 
         # The report: counted.
-        client.post(
+        resp = client.post(
             "/screen",
             data={"narrative": STORY, "round_num": 2, "confirmed": "1"},
         )
+        assert _tally(tmp_engine) == {}  # the read-back is not a report
+        confirm_facts(client, resp.text)
         assert _tally(tmp_engine) == {check_count.today().isoformat(): 1}
 
         # Required facts missing and the person ends here: no report.

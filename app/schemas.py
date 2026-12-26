@@ -356,9 +356,9 @@ class HouseholdProfile(BaseModel):
         self._keep_totals_holding_receipts(updates)
         self._drop_carried_ages_contradicting_count(updates)
         merged = HouseholdProfile(**{**self.model_dump(), **updates})
-        return merged._with_adult_ages_reconciled(self, updates)
+        return merged.with_adult_ages_reconciled(self, updates)
 
-    def _with_adult_ages_reconciled(
+    def with_adult_ages_reconciled(
         self, carried: "HouseholdProfile", updates: dict
     ) -> "HouseholdProfile":
         """This merged profile, with the person asking and the adults

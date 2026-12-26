@@ -1,0 +1,4 @@
+{#def lines, oob=False #}
+<ul id="read-back-summary" class="list-disc ml-5 text-sm"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% for line in lines %}<li>{{ line }}</li>{% endfor %}
+</ul>

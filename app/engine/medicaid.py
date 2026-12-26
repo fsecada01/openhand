@@ -242,3 +242,17 @@ def screen_pregnant(profile: HouseholdProfile) -> Determination | None:
         (_PREGNANT_INCOME,),
         income_left_out(profile),
     )
+
+
+# Who this program counts as the household, shown at read-back.
+HOUSEHOLD = (
+    "Medicaid and CHIP",
+    (
+        "Mostly your tax household: you, your spouse, and your tax "
+        "dependents. Other rules apply if you neither file nor are "
+        "claimed. A pregnant person counts as one plus each baby "
+        "expected; this screener does not add expected babies, so don't "
+        "raise the number above for them."
+    ),
+    "https://www.ecfr.gov/current/title-42/section-435.603",
+)

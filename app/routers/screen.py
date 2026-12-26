@@ -12,9 +12,9 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlmodel import Session
 
-from app import check_count, config
+from app import check_count, config, household_form
 from app.db import get_session
-from app.engine import evaluate
+from app.engine import eitc, evaluate, medicaid, medicare, snap
 from app.llm import explain as explain_mod
 from app.llm import intake
 from app.llm import supplemental as supplemental_mod
@@ -83,6 +83,11 @@ EXPLANATION_FALLBACK = Explanation(
     "but the program-by-program details below are complete.",
     sections=[],
     closing="",
+)
+
+
+HOUSEHOLD_RULES = tuple(
+    module.HOUSEHOLD for module in (snap, medicaid, eitc, medicare)
 )
 
 
@@ -212,7 +217,6 @@ async def mission():
 @limiter.limit(config.RATE_LIMIT_SCREEN)
 async def screen(
     request: Request,
-    background: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
     # FastAPI's Form() treats a submitted empty string as a missing
     # required field, not an empty value — the "end here" button
@@ -351,22 +355,122 @@ async def screen(
                 )
             )
 
-        response = _render_results(
-            combined,
-            extraction,
-            session,
+        # Before any result, the person sees what was understood and
+        # can correct it (E1-T4). It is skipped only by them, never
+        # here: the round limit and "end here" both arrive at it.
+        profile = _build_profile(combined, extraction, session)
+        return _render_read_back(profile, combined, round_num)
+    finally:
+        request_id_var.reset(token)
+
+
+def _render_read_back(
+    profile: HouseholdProfile,
+    combined: str,
+    round_num: int,
+    shown: dict | None = None,
+    errors: dict | None = None,
+    answered: dict | None = None,
+) -> HTMLResponse:
+    """The read-back card for `profile`. With `errors`, it replaces the
+    card already on the page and shows what the person typed.
+    """
+    shown = household_form.values(profile) if shown is None else shown
+    headers = {}
+    if errors:
+        headers = {
+            "HX-Retarget": "#read-back",
+            "HX-Reswap": "outerHTML",
+            "X-OpenHand-Error": "1",
+        }
+    return HTMLResponse(
+        catalog.render(
+            "ReadBack",
+            fields=household_form.FIELDS,
+            values=shown,
+            errors=errors or {},
+            answered=answered or {},
+            states=household_form.state_options(profile.state),
+            show_more=household_form.shows_more(shown)
+            or any(
+                not f.main and f.name in (errors or {})
+                for f in household_form.FIELDS
+            ),
+            summary=household_form.summary(profile),
+            rules=HOUSEHOLD_RULES,
+            prior_narrative=combined,
+            profile_json=_dump_carried_profile(profile),
             round_num=round_num,
-            offer_feedback=not at_round_limit,
+        ),
+        headers=headers,
+    )
+
+
+@router.post("/screen/facts", response_class=HTMLResponse)
+@limiter.limit(config.RATE_LIMIT_SCREEN)
+async def screen_facts(
+    request: Request,
+    background: BackgroundTasks,
+    session: Annotated[Session, Depends(get_session)],
+    profile_json: Annotated[str, Form()] = "",
+    prior_narrative: Annotated[str, Form()] = "",
+    round_num: Annotated[int, Form()] = 1,
+):
+    """The read-back was answered: screen exactly what the form says.
+
+    No intake model runs here; the profile is the one shown, with the
+    person's corrections.
+    """
+    token = request_id_var.set(uuid.uuid4().hex[:8])
+    try:
+        carried = _parse_carried_profile(profile_json)
+        if carried is None:
+            return _error_alert(
+                "We lost track of your answers. Please reload the page "
+                "and start over."
+            )
+        sent = await request.form()
+        combined = prior_narrative.strip()
+        profile, errors = household_form.build(carried, sent)
+        if errors:
+            shown = {
+                f.name: str(sent.get(f.name) or "")
+                for f in household_form.FIELDS
+            }
+            return _render_read_back(
+                carried,
+                combined,
+                round_num,
+                shown=shown,
+                errors=errors,
+                answered=household_form.answered(sent, errors),
+            )
+        # Never taken from the browser: recomputed from the story.
+        profile.disability_diagnosis_match = disability_lookup.lookup(
+            session, combined
+        )
+        response = _render_report(
+            profile,
+            combined,
+            round_num=round_num,
+            offer_feedback=round_num < MAX_TOTAL_ROUNDS,
         )
         # The first report is the one thing counted as a check: it is
         # reached once per check, after the report rendered. Phase-2
-        # refreshes and the fallback above re-render an existing one.
-        # After the response: the tally write is synchronous SQLite, so
-        # it runs in a thread once the report is sent, and can never
-        # delay the person's results or hold a second pool connection
-        # in front of this request's own session.
+        # refreshes re-render an existing one. After the response: the
+        # tally write is synchronous SQLite, so it runs in a thread
+        # once the report is sent, and can never delay the person's
+        # results or hold a second pool connection in front of this
+        # request's own session.
         background.add_task(check_count.record_check)
-        return response
+        # The card stays on the page above the results: bring its
+        # summary up to what was actually screened.
+        summary = catalog.render(
+            "ReadBackSummary",
+            lines=household_form.summary(profile),
+            oob=True,
+        )
+        return HTMLResponse(response.body.decode() + str(summary))
     finally:
         request_id_var.reset(token)
 
@@ -464,12 +568,25 @@ def _render_results(
     offer_feedback: bool,
     question: str | None = None,
 ) -> HTMLResponse:
-    """Extract supplemental facts, build the profile, render a report.
+    """Build the profile and render a report, with no read-back.
 
-    Used for the initial report (end of the gather phase) and the
-    legacy phase-2 fallback; phase-2 rounds with a carried profile go
-    through `_phase2_refresh` instead.
+    Only the legacy phase-2 fallback uses this: that person has already
+    seen a report. The first report goes through the read-back, and
+    phase-2 rounds with a carried profile through `_phase2_refresh`.
     """
+    return _render_report(
+        _build_profile(combined, extraction, session),
+        combined,
+        round_num=round_num,
+        offer_feedback=offer_feedback,
+        question=question,
+    )
+
+
+def _build_profile(
+    combined: str, extraction, session: Session
+) -> HouseholdProfile:
+    """The profile from the intake pass plus the supplemental one."""
     # Optional second pass (housing/utility cost, assets, disability,
     # veteran status, self-employment breakdown, ...) — never
     # required, so any failure here must never cost the user their
@@ -484,13 +601,7 @@ def _render_results(
     profile.disability_diagnosis_match = disability_lookup.lookup(
         session, combined
     )
-    return _render_report(
-        profile,
-        combined,
-        round_num=round_num,
-        offer_feedback=offer_feedback,
-        question=question,
-    )
+    return profile
 
 
 def _render_report(

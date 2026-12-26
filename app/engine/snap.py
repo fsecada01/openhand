@@ -795,3 +795,17 @@ def screen(profile: HouseholdProfile, year: t.SnapYear) -> Determination:
         if caveat is not None:
             return det.model_copy(update={"caveats": [*det.caveats, caveat]})
     return det
+
+
+# Who this program counts as the household, shown at read-back.
+HOUSEHOLD = (
+    "SNAP",
+    (
+        "People who live together and usually buy and prepare food "
+        "together. Spouses, people under 22 living with a parent, and "
+        "children under 18 in the care of an adult who is not their "
+        "parent (foster children aside) are counted together even if "
+        "they eat separately."
+    ),
+    "https://www.ecfr.gov/current/title-7/section-273.1",
+)

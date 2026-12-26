@@ -21,6 +21,7 @@ from app.schemas import (
     SupplementalFacts,
 )
 from app.services import resource_search
+from tests.readback import confirm_facts
 
 STORY = (
     "My name is Jane Q. Doe, jane.doe@example.com, 555-867-5309, "
@@ -136,6 +137,7 @@ def test_a_screening_writes_nothing_but_the_tally(
                 path,
                 data={"narrative": STORY, "round_num": 2, "confirmed": "1"},
             )
+            resp = confirm_facts(client, resp.text)
         after = _row_counts(tmp_engine)
 
     assert resp.status_code == 200
