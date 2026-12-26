@@ -82,11 +82,7 @@ class SnapYear:
                 object.__setattr__(self, f.name, MappingProxyType(value))
 
 
-_SNAP_SOURCE = (
-    "https://www.fns.usda.gov/snap/"
-    "supplemental-nutrition-assistance-program-snap-"
-    "income-eligibility-standards"
-)
+_SNAP_SOURCE = "https://www.fna.usda.gov/snap/allotment/cola"
 _SNAP_FY2027_COLA_SOURCE = (
     "https://www.usda.gov/sites/default/files/guidance-documents/"
     "fna.snap-cola2027.pdf"

@@ -19,8 +19,26 @@ jobs:
         run: uv sync --group dev
       - name: Lint
         run: uv run ruff check . && uv run ruff format --check .
+      - name: Threshold tables are not about to expire
+        run: >-
+          uv run pytest -q
+          tests/test_validity_windows.py::test_no_threshold_set_expires_within_45_days
       - name: Test (eval harness + unit + web)
         run: uv run pytest -q
+
+  # Its own job: a dead source link shows red without blocking the
+  # image build. Network trouble only warns.
+  sources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: Cited sources still exist
+        run: uv run python -m scripts.check_source_urls
 
   docker:
     needs: test
