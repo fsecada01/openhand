@@ -6,7 +6,7 @@ from datetime import date
 import httpx
 import pytest
 
-from app.engine import evaluate
+from app.engine import eitc, evaluate, medicaid, medicare, snap
 from app.schemas import HouseholdProfile
 from scripts import check_source_urls as check
 
@@ -120,3 +120,44 @@ def test_run_fails_only_on_a_broken_link(capsys):
     assert "::warning" in capsys.readouterr().out
     assert check.run([URL], status(404)) == 1
     assert "::error" in capsys.readouterr().out
+
+
+# --- from proctor's review
+
+
+def test_the_real_transport_reports_a_missing_domain(monkeypatch):
+    """Through httpx's own stack, not a hand-built error chain."""
+
+    def no_dns(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_dns)
+    with httpx.Client(trust_env=False) as client:
+        assert check.check(URL, client)[0] == "unresolved"
+
+
+def test_one_odd_failure_does_not_stop_the_rest(capsys):
+    def handler(request):
+        if request.url.host == "odd.example":
+            raise RuntimeError("unexpected")
+        return httpx.Response(404)
+
+    urls = ["https://odd.example/rules", URL]
+    assert check.run(urls, client_for(handler)) == 1
+    out = capsys.readouterr().out
+    assert "RuntimeError" in out and URL in out
+
+
+def test_the_links_people_click_are_checked_too():
+    checked = set(check.source_urls())
+    for module in (snap, medicaid, medicare, eitc):
+        assert module.APPLY_URL in checked
+
+
+@pytest.mark.parametrize(
+    "body,result",
+    [(b"%PDF-1.7 rest of file", "ok"), (b"<html>Not found</html>", "warn")],
+)
+def test_a_pdf_link_must_still_serve_a_pdf(body, result):
+    client = client_for(lambda request: httpx.Response(200, content=body))
+    assert check.check("https://example.gov/table.pdf", client)[0] == result

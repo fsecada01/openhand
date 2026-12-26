@@ -1,11 +1,11 @@
-"""Check that the sources the engine cites still exist.
+"""Check that the sources and apply links the engine gives still exist.
 
 A dead link fails: HTTP 404 or 410, a URL that cannot be requested,
 or a domain that does not exist while other sources answer. Anything
 else that is not a plain success only warns, including a redirect to
-another path (a move to another host at the same path is fine):
-government sites often refuse automated requests, and a network fault
-says nothing about the source.
+another path (a move to another host at the same path is fine) or a
+.pdf link that no longer serves a PDF: government sites often refuse
+automated requests, and a network fault says nothing about the source.
 
     uv run python -m scripts.check_source_urls
 """
@@ -15,17 +15,21 @@ from collections.abc import Iterable
 
 import httpx
 
-from app.engine import medicaid, medicare
+from app.engine import eitc, medicaid, medicare, snap
 from app.engine import thresholds as t
 
 GONE = {404, 410}
 USER_AGENT = "openhand-source-check"
 TIMEOUT_SECONDS = 20
-NO_SUCH_HOST = {socket.EAI_NONAME, getattr(socket, "EAI_NODATA", None)}
+NO_SUCH_HOST = {
+    socket.EAI_NONAME,
+    getattr(socket, "EAI_NODATA", socket.EAI_NONAME),
+}
 
 
 def source_urls() -> list[str]:
-    """Every `source_url` a determination or a threshold table names."""
+    """Every `source_url` a determination or a threshold table names,
+    and every apply link a result card shows."""
     tables = [
         *t.THRESHOLD_SETS,
         *t.SNAP_YEARS.values(),
@@ -33,6 +37,7 @@ def source_urls() -> list[str]:
     ]
     urls = {table.source_url for table in tables}
     urls |= {medicaid.SOURCE_URL, medicare.SOURCE_URL}
+    urls |= {m.APPLY_URL for m in (snap, medicaid, medicare, eitc)}
     return sorted(urls)
 
 
@@ -54,11 +59,16 @@ def check(url: str, client: httpx.Client) -> tuple[str, str]:
         with client.stream("GET", url, follow_redirects=True) as response:
             code = response.status_code
             destination = response.url
+            start = b""
+            if code == 200 and httpx.URL(url).path.lower().endswith(".pdf"):
+                start = next(response.iter_bytes(5), b"")
     except (httpx.UnsupportedProtocol, httpx.InvalidURL) as exc:
         return "broken", f"{type(exc).__name__}: {exc}"
     except httpx.HTTPError as exc:
         result = "unresolved" if _no_such_host(exc) else "warn"
         return result, f"{type(exc).__name__}: {exc}"
+    except Exception as exc:  # one odd source must not hide the others
+        return "warn", f"{type(exc).__name__}: {exc}"
     detail = f"HTTP {code}"
     if code in GONE:
         return "broken", detail
@@ -66,6 +76,8 @@ def check(url: str, client: httpx.Client) -> tuple[str, str]:
         return "warn", detail
     if destination.path != httpx.URL(url).path:
         return "warn", f"{detail}, redirected to {destination}"
+    if start and not start.startswith(b"%PDF-"):
+        return "warn", f"{detail}, but it is not a PDF"
     return "ok", detail
 
 
