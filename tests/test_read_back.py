@@ -330,3 +330,138 @@ def test_the_children_line_reads_properly(ages, line):
 
 def test_the_pregnancy_rule_says_the_screener_does_not_add_babies(client):
     assert "does not add expected babies" in _text(_read_back(client))
+
+
+def test_the_card_shows_the_corrected_figures(client):
+    page = _read_back(client)
+    resp = confirm_facts(client, page, monthly_gross_income="2000")
+    fresh = re.search(
+        r'<ul id="read-back-summary"[^>]*hx-swap-oob="true".*?</ul>',
+        resp.text,
+        re.S,
+    ).group(0)
+    assert "$2,000 per month" in fresh and "24,000" not in fresh
+
+
+def test_the_read_back_card_is_left_off_a_printout(client):
+    card = re.search(r'<div id="read-back"[^>]*>', _read_back(client))
+    assert "print-hide" in card.group(0)
+
+
+@pytest.mark.parametrize(
+    "base,changes",
+    [
+        # receipts added and the total raised to hold them
+        (
+            {"monthly_earned_income": 2000},
+            {
+                "monthly_gross_receipts": "500",
+                "monthly_gross_income": "2500",
+            },
+        ),
+        # same, with some money that is not from work
+        (
+            {"monthly_earned_income": 1500},
+            {
+                "monthly_gross_receipts": "500",
+                "monthly_gross_income": "2500",
+            },
+        ),
+        # a unit corrected: every dollar was from work before
+        (
+            {"monthly_gross_income": 500, "monthly_earned_income": 500},
+            {"monthly_gross_income": "2000"},
+        ),
+    ],
+)
+def test_a_new_total_asks_about_money_from_work(base, changes):
+    built, errors = _built(base, **changes)
+    assert built is None
+    assert errors == {"monthly_earned_income": household_form.EARNED_QUESTION}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"monthly_earned_income": "2500"}, {"earned_checked": "2500"}],
+)
+def test_the_work_money_question_can_be_answered(extra):
+    _, errors = _built(
+        {"monthly_earned_income": 2000},
+        monthly_gross_income="2500",
+        **extra,
+    )
+    assert not errors
+
+
+def test_an_answered_question_is_not_asked_again(client, seen):
+    first = confirm_facts(
+        client, _read_back(client), monthly_gross_receipts="500"
+    )
+    second = confirm_facts(client, first.text, household_size="0")
+    assert 'name="receipts_checked" value="500"' in second.text
+    confirm_facts(client, second.text, household_size="3")
+    assert seen.profiles[-1].monthly_gross_receipts == 500
+
+
+@pytest.mark.parametrize(
+    "base,changes",
+    [
+        (
+            {"adult_age": 34},
+            {"household_size": "2", "adult_ages": "40, 38"},
+        ),
+        (
+            {"adult_age": 34, "adult_ages": [34]},
+            {"adult_ages": "50"},
+        ),
+    ],
+)
+def test_your_age_is_never_dropped_or_swapped_unasked(base, changes):
+    built, errors = _built(base, **changes)
+    assert built is None
+    assert "34" in errors["adult_ages"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"adult_age": "66"}, {"adult_ages": "34, 70"}, {"has_disability": "on"}],
+)
+def test_a_stale_no_for_elderly_or_disabled_is_questioned(changes):
+    built, errors = _built(
+        {"household_size": 2, "has_elderly_or_disabled": False}, **changes
+    )
+    assert built is None
+    assert "has_elderly_or_disabled" in errors
+
+
+@pytest.mark.parametrize(
+    "base,changes",
+    [
+        ({"adult_age": 34}, {"adult_ages": "34, 70"}),
+        (
+            {"household_size": 2, "num_children": 1},
+            {"adult_ages": "34, 70"},
+        ),
+        (
+            {"household_size": 3, "adult_ages": [34, 36, 40]},
+            {"num_children": "2"},
+        ),
+    ],
+)
+def test_no_more_adult_ages_than_there_is_room_for(base, changes):
+    built, errors = _built(base, **changes)
+    assert built is None
+    assert "room" in errors["adult_ages"]
+
+
+def test_a_converted_amount_is_shown_in_cents_and_kept_exact():
+    exact = 26000 / 12
+    profile = HouseholdProfile(
+        state="OH", household_size=1, monthly_gross_income=exact
+    )
+    shown = household_form.values(profile)
+    assert shown["monthly_gross_income"] == "2166.67"
+    sent = {k: v for k, v in shown.items() if v is not False}
+    built, errors = household_form.build(profile, sent)
+    assert not errors
+    assert built.monthly_gross_income == exact

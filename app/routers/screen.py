@@ -217,7 +217,6 @@ async def mission():
 @limiter.limit(config.RATE_LIMIT_SCREEN)
 async def screen(
     request: Request,
-    background: BackgroundTasks,
     session: Annotated[Session, Depends(get_session)],
     # FastAPI's Form() treats a submitted empty string as a missing
     # required field, not an empty value — the "end here" button
@@ -371,6 +370,7 @@ def _render_read_back(
     round_num: int,
     shown: dict | None = None,
     errors: dict | None = None,
+    answered: dict | None = None,
 ) -> HTMLResponse:
     """The read-back card for `profile`. With `errors`, it replaces the
     card already on the page and shows what the person typed.
@@ -389,6 +389,7 @@ def _render_read_back(
             fields=household_form.FIELDS,
             values=shown,
             errors=errors or {},
+            answered=answered or {},
             states=household_form.state_options(profile.state),
             show_more=household_form.shows_more(shown)
             or any(
@@ -437,7 +438,12 @@ async def screen_facts(
                 for f in household_form.FIELDS
             }
             return _render_read_back(
-                carried, combined, round_num, shown=shown, errors=errors
+                carried,
+                combined,
+                round_num,
+                shown=shown,
+                errors=errors,
+                answered=household_form.answered(sent, errors),
             )
         # Never taken from the browser: recomputed from the story.
         profile.disability_diagnosis_match = disability_lookup.lookup(
@@ -457,7 +463,14 @@ async def screen_facts(
         # results or hold a second pool connection in front of this
         # request's own session.
         background.add_task(check_count.record_check)
-        return response
+        # The card stays on the page above the results: bring its
+        # summary up to what was actually screened.
+        summary = catalog.render(
+            "ReadBackSummary",
+            lines=household_form.summary(profile),
+            oob=True,
+        )
+        return HTMLResponse(response.body.decode() + str(summary))
     finally:
         request_id_var.reset(token)
 

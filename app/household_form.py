@@ -41,6 +41,33 @@ def _money(name, label, hint="dollars per month", **extra) -> Field:
 
 
 YES_NO = (("", "Not stated"), ("yes", "Yes"), ("no", "No"))
+ELDERLY_AGE = 60
+
+RECEIPTS_QUESTION = (
+    "Does your total above already include this? If not, change the "
+    "total. If it does, press the button again."
+)
+EARNED_QUESTION = (
+    "You changed the total. If money from work changed too, change it "
+    "here. If it is still right, press the button again."
+)
+# The questions a second press answers: the hidden field that records
+# the answer, the control whose value was asked about, the control the
+# question is shown under, and the question.
+QUESTIONS = (
+    (
+        "receipts_checked",
+        "monthly_gross_receipts",
+        "monthly_gross_receipts",
+        RECEIPTS_QUESTION,
+    ),
+    (
+        "earned_checked",
+        "monthly_gross_income",
+        "monthly_earned_income",
+        EARNED_QUESTION,
+    ),
+)
 
 FIELDS: tuple[Field, ...] = (
     Field("state", "state", "State", main=True, required=True),
@@ -149,7 +176,7 @@ def _show(field: Field, value) -> str | bool:
     if field.kind == "tristate":
         return "yes" if value else "no"
     if field.kind == "money":
-        return str(int(value)) if value == int(value) else repr(value)
+        return str(int(value)) if value == int(value) else f"{value:.2f}"
     if field.kind == "ages":
         return ", ".join(str(age) for age in value)
     return str(value)
@@ -229,6 +256,15 @@ def _conflicts(facts: Mapping) -> dict[str, str]:
             "Money from work can't be more than the total. Check that "
             "both are per month."
         )
+    ages = [facts.get("adult_age"), *(facts.get("adult_ages") or [])]
+    if facts.get("has_elderly_or_disabled") is False and (
+        facts.get("has_disability")
+        or any(a is not None and a >= ELDERLY_AGE for a in ages)
+    ):
+        errors["has_elderly_or_disabled"] = (
+            f"This says No, but you entered an age of {ELDERLY_AGE} or "
+            "older, or a disability. Change one of them."
+        )
     return errors
 
 
@@ -243,20 +279,73 @@ def _unsettled_receipts(
     make the business income disappear. Sending the same figure again
     answers the question.
     """
-    receipts = facts.get("monthly_gross_receipts")
     if (
-        receipts is None
-        or receipts <= (base.monthly_gross_receipts or 0)
+        not _adds_receipts(base, facts)
         or facts.get("monthly_gross_income") != base.monthly_gross_income
-        or facts.get("business_structure") == BusinessStructure.s_corp
-        or facts.get("is_self_employed") is False
         or sent.get("receipts_checked") == sent.get("monthly_gross_receipts")
     ):
         return None
+    return RECEIPTS_QUESTION
+
+
+def _adds_receipts(base: HouseholdProfile, facts: Mapping) -> bool:
+    """True when business receipts that count as income go up."""
+    receipts = facts.get("monthly_gross_receipts")
     return (
-        "Does your total above already include this? If not, change the "
-        "total. If it does, press the button again."
+        receipts is not None
+        and receipts > (base.monthly_gross_receipts or 0)
+        and facts.get("business_structure") != BusinessStructure.s_corp
+        and facts.get("is_self_employed") is not False
     )
+
+
+def _unsettled_earned(
+    base: HouseholdProfile, facts: Mapping, sent: Mapping
+) -> str | None:
+    """A question to ask when the total changes and money from work does
+    not, though it probably should have: receipts were added, or every
+    dollar was from work before (a wrong pay period, say).
+    """
+    earned = facts.get("monthly_earned_income")
+    if (
+        earned is None
+        or earned != base.monthly_earned_income
+        or facts.get("monthly_gross_income") == base.monthly_gross_income
+        or not (
+            _adds_receipts(base, facts) or earned == base.monthly_gross_income
+        )
+        or sent.get("earned_checked") == sent.get("monthly_gross_income")
+    ):
+        return None
+    return EARNED_QUESTION
+
+
+def answered(sent: Mapping, errors: Mapping) -> dict[str, str]:
+    """Hidden fields to carry: questions just asked, or already answered,
+    so that fixing some other field doesn't bring them back.
+    """
+    kept = {}
+    for name, control, shown_under, question in QUESTIONS:
+        value = str(sent.get(control) or "")
+        if value and (
+            errors.get(shown_under) == question or sent.get(name) == value
+        ):
+            kept[name] = value
+    return kept
+
+
+def _leaves_you_out(age: int | None, ages: list | None, room: int) -> bool:
+    """True when the list covers every adult but not the person asking."""
+    return (
+        age is not None and bool(ages) and age not in ages and len(ages) >= room
+    )
+
+
+def _include_your_age(age: int) -> dict[str, str]:
+    return {
+        "adult_ages": f"Include your own age ({age}) here, or change "
+        '"Your age".'
+    }
 
 
 def build(
@@ -270,7 +359,16 @@ def build(
     for field in FIELDS:
         try:
             raw = str(sent.get(field.name) or "").strip()
-            facts[field.name] = _read(field, raw)
+            carried = getattr(base, field.name)
+            if (
+                field.kind == "money"
+                and carried is not None
+                and raw == _show(field, carried)
+            ):
+                # Shown in cents: an untouched amount stays exact.
+                facts[field.name] = carried
+            else:
+                facts[field.name] = _read(field, raw)
         except (ValueError, KeyError) as exc:
             errors[field.name] = str(exc) or "Check this value."
     if not errors:
@@ -290,8 +388,18 @@ def build(
         receipts = _unsettled_receipts(base, facts, sent)
         if receipts:
             errors["monthly_gross_receipts"] = receipts
+        earned = _unsettled_earned(base, facts, sent)
+        if earned:
+            errors.setdefault("monthly_earned_income", earned)
     if errors:
         return None, errors
+    room = facts["household_size"] - facts["num_children"]
+    # Checked before reconciling, which would clear or replace the age
+    # the form still shows.
+    if "adult_ages" in changed and _leaves_you_out(
+        facts["adult_age"], facts["adult_ages"], room
+    ):
+        return None, _include_your_age(facts["adult_age"])
     try:
         profile = HouseholdProfile(**{**base.model_dump(), **facts})
         # As in a follow-up round: changing one age fact must not leave
@@ -303,18 +411,16 @@ def build(
         return None, {
             str(e["loc"][0]): "Check this value." for e in exc.errors()
         }
-    asker, adults = profile.adult_age, profile.adult_ages
-    room = profile.household_size - profile.num_children
-    if (
-        ("adult_ages" in changed or "adult_age" in changed)
-        and asker is not None
-        and adults
-        and asker not in adults
-        and len(adults) >= room
+    if "adult_age" in changed and _leaves_you_out(
+        profile.adult_age, profile.adult_ages, room
     ):
+        return None, _include_your_age(profile.adult_age)
+    counted = {"adult_ages", "num_children", "household_size"} & set(changed)
+    if counted and len(profile.adult_ages or []) > room:
         return None, {
-            "adult_ages": f"Include your own age ({asker}) here, or change "
-            '"Your age".'
+            "adult_ages": f"Your household has room for {room} "
+            f"{'adult' if room == 1 else 'adults'}. Check these ages and "
+            "the numbers above."
         }
     return profile, {}
 

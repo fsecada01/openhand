@@ -1,13 +1,11 @@
-{#def fields, values, errors, states, summary, rules, prior_narrative, profile_json, round_num, show_more=False #}
+{#def fields, values, errors, states, summary, rules, prior_narrative, profile_json, round_num, answered={}, show_more=False #}
 {# Between Confirm and Results (E1-T4): what was understood, editable.
    Submitting it screens exactly what the form says, with no intake
    model in the path. #}
-<div id="read-back" class="card bg-base-100 shadow-lg border border-base-300/60">
+<div id="read-back" class="card bg-base-100 shadow-lg border border-base-300/60 print-hide">
   <div class="card-body">
     <h2 class="font-semibold text-lg">Here is what we understood</h2>
-    <ul class="list-disc ml-5 text-sm">
-      {% for line in summary %}<li>{{ line }}</li>{% endfor %}
-    </ul>
+    <ReadBackSummary :lines="summary" />
     <p class="text-sm opacity-70">
       Change anything that is wrong, then continue.
     </p>
@@ -27,9 +25,9 @@
       <input type="hidden" name="prior_narrative" value="{{ prior_narrative }}">
       <input type="hidden" name="round_num" value="{{ round_num }}">
       <input type="hidden" name="profile_json" value="{{ profile_json }}">
-      {% if errors.get("monthly_gross_receipts") %}
-      <input type="hidden" name="receipts_checked" value="{{ values.monthly_gross_receipts }}">
-      {% endif %}
+      {% for name, value in answered.items() %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}">
+      {% endfor %}
       <HouseholdForm :fields="fields" :values="values" :errors="errors"
                      :states="states" :show_more="show_more" />
       <details class="mt-3">
