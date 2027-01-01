@@ -54,8 +54,9 @@ def test_a_missing_required_field_fails(tmp_path, missing):
 
 def test_a_past_review_by_fails(tmp_path):
     from app.content_store import ContentError, load
+    from app.engine.runner import us_today
 
-    overdue = date.today() - timedelta(days=1)
+    overdue = us_today() - timedelta(days=1)
     write(tmp_path, "stale.yaml", make_yaml(review_by=overdue.isoformat()))
     with pytest.raises(ContentError) as exc_info:
         load(tmp_path)
@@ -79,6 +80,15 @@ def test_a_source_url_that_is_not_https_fails(tmp_path):
         load(tmp_path)
 
 
+def test_an_explicit_null_title_defaults_to_empty(tmp_path):
+    from app.content_store import load
+
+    # `title:` with no value is null in YAML, not absent.
+    write(tmp_path, "entry.yaml", "title:\n" + make_yaml())
+    (entry,) = load(tmp_path)
+    assert entry.title == ""
+
+
 def test_a_file_that_is_not_valid_yaml_fails(tmp_path):
     from app.content_store import ContentError, load
 
@@ -100,6 +110,26 @@ def test_startup_loads_and_validates_the_content_store(monkeypatch):
     with pytest.raises(content_store.ContentError):
         with TestClient(app):
             pass
+
+
+REVIEW_WARNING_DAYS = 45
+
+
+def test_no_shipped_entry_is_due_for_review_within_45_days():
+    """Advance warning, mirroring the threshold-table check: an overdue
+    entry fails startup, so CI must flag it 45 days before the date
+    passes rather than letting the first signal be a red run or a
+    boot failure."""
+    from app.content_store import CONTENT_DIR, load
+    from app.engine.runner import us_today
+
+    cutoff = us_today() + timedelta(days=REVIEW_WARNING_DAYS)
+    due = [
+        f"{entry.slug} review_by {entry.review_by}"
+        for entry in load(CONTENT_DIR)
+        if entry.review_by <= cutoff
+    ]
+    assert not due, f"review the content before it goes overdue: {due}"
 
 
 def test_the_shipped_content_store_validates():

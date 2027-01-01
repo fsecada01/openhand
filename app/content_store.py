@@ -18,6 +18,8 @@ from pathlib import Path
 
 import yaml
 
+from app.engine.runner import us_today
+
 CONTENT_DIR = Path(__file__).resolve().parent / "content"
 
 REQUIRED_FIELDS = ("source_url", "as_of", "review_by")
@@ -75,13 +77,14 @@ def _load_file(path: Path) -> ContentEntry:
             f"{path.name}: source_url must be https://, got {source_url!r}"
         )
     review_by = _parse_date(path, "review_by", data["review_by"])
-    if review_by < date.today():
+    if review_by < us_today():
         raise ContentError(
             f"{path.name}: review_by {review_by.isoformat()} is in the past"
         )
+    title = data.get("title")
     return ContentEntry(
         slug=path.stem,
-        title=str(data.get("title", "")),
+        title="" if title is None else str(title),
         source_url=source_url,
         as_of=_parse_date(path, "as_of", data["as_of"]),
         review_by=review_by,
