@@ -184,7 +184,31 @@
     // person out mid-way.
     const idleSeconds = Number(document.body.dataset.idleTimeout);
     let idleTimer = null;
+    // POST /clear makes the browser drop its cache/cookies/storage, but
+    // the conversation was never in the cache: it lives only in this
+    // document's live DOM, as HTMX fragments swapped into #flow, and
+    // Clear-Site-Data does not reach the back/forward cache. Navigate
+    // away with #flow still full and Back redisplay the report from
+    // bfcache; Safari ignores Clear-Site-Data altogether, so there this
+    // wipe is the only thing protecting the person's report. Empty it
+    // first so the bfcache snapshot left behind holds nothing.
+    function wipeConversation() {
+      const flow = document.getElementById("flow");
+      if (flow) flow.replaceChildren();
+    }
+    // The "Clear this session" button is a plain form (works with JS
+    // off), so its real submit event — not just the idle timer's path —
+    // must wipe too. form.submit() called programmatically never fires
+    // the event, so clearThisSession wipes separately.
+    document.body.addEventListener("submit", (e) => {
+      const form = e.target;
+      if (form instanceof HTMLFormElement &&
+          form.getAttribute("action") === "/clear") {
+        wipeConversation();
+      }
+    });
     function clearThisSession() {
+      wipeConversation();
       const form = document.createElement("form");
       form.method = "post";
       form.action = "/clear";

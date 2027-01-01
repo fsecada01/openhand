@@ -84,9 +84,14 @@ async def clear():
     OpenHand keeps nothing per person server-side (see app.privacy), so
     clearing is purely a browser-side act this endpoint enables:
     `Clear-Site-Data` tells the browser to drop its cache, cookies and
-    storage for this origin — which is also what stops Back from
-    redisplaying a report — and 303 sends the browser to `/` (303, not
+    storage for this origin, and 303 sends the browser to `/` (303, not
     302, so the home page is always fetched with a GET after a POST).
+    What actually stops Back from redisplaying a report is client-side:
+    the report lives only in the page's live DOM (HTMX fragments in
+    #flow), never in the cache Clear-Site-Data clears, and that header
+    does not evict the back/forward cache — so Layout.jinja wipes #flow
+    before navigating here (and Safari, which ignores Clear-Site-Data
+    entirely, relies on that wipe alone).
     """
     return RedirectResponse(
         url="/",
