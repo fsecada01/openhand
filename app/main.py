@@ -4,7 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
@@ -75,3 +75,21 @@ app.include_router(api_v1.router)
 async def healthz():
     """Liveness check for the container/orchestrator — no DB or LLM."""
     return {"status": "ok"}
+
+
+@app.post("/clear")
+async def clear():
+    """Throw away this browser's copy of the session and go home.
+
+    OpenHand keeps nothing per person server-side (see app.privacy), so
+    clearing is purely a browser-side act this endpoint enables:
+    `Clear-Site-Data` tells the browser to drop its cache, cookies and
+    storage for this origin — which is also what stops Back from
+    redisplaying a report — and 303 sends the browser to `/` (303, not
+    302, so the home page is always fetched with a GET after a POST).
+    """
+    return RedirectResponse(
+        url="/",
+        status_code=303,
+        headers={"Clear-Site-Data": '"cache", "cookies", "storage"'},
+    )

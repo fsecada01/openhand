@@ -72,6 +72,13 @@ TAVILY_API_KEY: SecretStr = SecretStr(config("TAVILY_API_KEY", default=""))
 
 RATE_LIMIT_SCREEN: str = config("RATE_LIMIT_SCREEN", default="10/minute")
 
+# Seconds of inactivity before a page clears itself (E2-T4): every page
+# ships the timer (see Layout.jinja), which posts to /clear once it
+# fires — an answer with a Clear-Site-Data header that sends the browser
+# home. Re-armed on input, so reading a long report doesn't cost the
+# person their results.
+IDLE_TIMEOUT: int = config("IDLE_TIMEOUT", default=600, cast=int)
+
 # Addresses allowed to set X-Forwarded-For, handed to uvicorn's
 # ProxyHeadersMiddleware in app.main so the rate limiter keys on each
 # real visitor instead of the reverse proxy's address. Set this to the

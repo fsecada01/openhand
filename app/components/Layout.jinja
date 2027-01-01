@@ -99,7 +99,8 @@
     }
   </style>
 </head>
-<body class="bg-base-200 min-h-screen flex flex-col">
+<body class="bg-base-200 min-h-screen flex flex-col"
+      data-idle-timeout="{{ idle_timeout }}">
   <div class="max-w-3xl mx-auto px-4 py-8 flex-1 w-full">
     <header class="mb-8">
       <a href="/" class="inline-flex items-center gap-3 group">
@@ -173,6 +174,33 @@
         block: "start",
       });
     });
+    // Idle timeout: a shared or left-behind screen must not keep
+    // showing someone else's results. Once config.IDLE_TIMEOUT seconds
+    // (see data-idle-timeout above) pass with no sign of life, submit
+    // the same POST the "Clear this session" button uses — the answer
+    // carries Clear-Site-Data, so the browser drops its copy and lands
+    // on /. Re-armed on every input, so reading a long report or
+    // filling in a form doesn't time the person out mid-way.
+    const idleSeconds = Number(document.body.dataset.idleTimeout);
+    let idleTimer = null;
+    function clearThisSession() {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/clear";
+      document.body.appendChild(form);
+      form.submit();
+    }
+    function armIdleTimer() {
+      clearTimeout(idleTimer);
+      // An unusable setting means no timer, never one that fires at
+      // once and wipes the page as it loads.
+      if (!Number.isFinite(idleSeconds) || idleSeconds <= 0) return;
+      idleTimer = setTimeout(clearThisSession, idleSeconds * 1000);
+    }
+    document.body.addEventListener("input", armIdleTimer);
+    document.body.addEventListener("keydown", armIdleTimer);
+    document.body.addEventListener("click", armIdleTimer);
+    armIdleTimer();
   </script>
 </body>
 </html>
