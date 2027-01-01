@@ -9,6 +9,7 @@ dependencies = [
     "jinjax>=0.65",
     "python-decouple>=3.8",
     "python-multipart>=0.0.32",
+    "pyyaml>=6.0",
     "slowapi>=0.1.10",
     "sqlalchemy-mixins>=2.0.5",
     "sqlmodel>=0.0.39",

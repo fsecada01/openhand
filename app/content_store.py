@@ -39,8 +39,13 @@ class ContentEntry:
 
 
 def _parse_date(path: Path, field: str, value: object) -> date:
-    """YAML hands ISO dates over as `date`; accept that or a string."""
-    if isinstance(value, date):
+    """YAML hands ISO dates over as `date`; accept that or a string.
+
+    An exact type check, not `isinstance`: a YAML value with a time
+    part parses as `datetime.datetime`, a subclass of `date`, and
+    comparing it to `date.today()` would raise TypeError.
+    """
+    if type(value) is date:
         return value
     if isinstance(value, str):
         try:
@@ -87,4 +92,8 @@ def load(directory: str | Path = CONTENT_DIR) -> list[ContentEntry]:
     """Parse and validate every content file in `directory`."""
     root = Path(directory)
     paths = sorted(root.glob("*.yaml")) + sorted(root.glob("*.yml"))
+    if not root.is_dir():
+        raise ContentError(f"content directory is missing: {root}")
+    if not paths:
+        raise ContentError(f"content directory has no entries: {root}")
     return [_load_file(path) for path in paths]
