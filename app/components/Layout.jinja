@@ -99,7 +99,8 @@
     }
   </style>
 </head>
-<body class="bg-base-200 min-h-screen flex flex-col">
+<body class="bg-base-200 min-h-screen flex flex-col"
+      data-idle-timeout="{{ idle_timeout }}">
   <div class="max-w-3xl mx-auto px-4 py-8 flex-1 w-full">
     <header class="mb-8">
       <a href="/" class="inline-flex items-center gap-3 group">
@@ -173,6 +174,175 @@
         block: "start",
       });
     });
+    // Idle timeout: a shared or left-behind screen must not keep
+    // showing someone else's results. Once config.IDLE_TIMEOUT seconds
+    // (see data-idle-timeout above) pass with no sign of life, ask
+    // "still there?" first and POST /clear — the same request the
+    // "Clear this session" button uses — only if nobody answers within
+    // a grace period. The answer carries Clear-Site-Data, so the
+    // browser drops its copy and lands on /. Re-armed on input,
+    // scrolling, or pointer movement, and paused while the tab is
+    // hidden, so reading a long report or stepping into another app
+    // doesn't cost the person their results. Only pages that can hold
+    // a conversation (#flow) run the timer at all: /about and /mission
+    // hold no results, and bouncing a reader off those would only lose
+    // their place.
+    const idleSecondsRaw = Number(document.body.dataset.idleTimeout);
+    // A setting that cannot run a timer (unset, zero, negative) means
+    // no timer, never one that fires at once and wipes the page as it
+    // loads. setTimeout delays above 2^31-1 ms overflow and fire
+    // immediately, so an absurd value (say, "one month" in seconds) is
+    // clamped to the longest delay that still means "a long time"
+    // rather than switching the privacy feature off.
+    const idleSeconds = Number.isFinite(idleSecondsRaw) && idleSecondsRaw > 0
+      ? Math.min(idleSecondsRaw, 2147483)
+      : 0;
+    const idleMs = idleSeconds * 1000;
+    // Grace between "still there?" and the clear itself.
+    const IDLE_WARN_GRACE_MS = 60 * 1000;
+    let idleTimer = null;
+    let idleWarnTimer = null;
+    // Wall-clock anchor of the last sign of life. A setTimeout can
+    // stop advancing during device sleep or page freezing, so the
+    // callback measures real elapsed time instead of trusting that it
+    // fired exactly idleMs after the last activity.
+    let lastActivity = Date.now();
+    // What was left of the countdown when the tab went hidden; the
+    // countdown pauses while hidden and resumes with this.
+    let hiddenRemaining = null;
+    // Set when a /clear submission is on its way; the wipe below waits
+    // for the pagehide that proves the navigation is real.
+    let clearing = false;
+    // POST /clear makes the browser drop its cache/cookies/storage, but
+    // the conversation was never in the cache: it lives only in this
+    // document's live DOM, as HTMX fragments swapped into #flow, and
+    // Clear-Site-Data does not reach the back/forward cache. The wipe
+    // therefore happens in a pagehide handler, once a /clear navigation
+    // is actually under way: the bfcache snapshot left behind holds
+    // nothing (Safari, which ignores Clear-Site-Data altogether, relies
+    // on that alone), and a submission that never becomes a navigation
+    // — offline, proxy 5xx — leaves this page, retry button and all,
+    // untouched.
+    function wipeConversation() {
+      const flow = document.getElementById("flow");
+      if (flow) flow.replaceChildren();
+    }
+    window.addEventListener("pagehide", () => {
+      if (clearing) wipeConversation();
+    });
+    // The "Clear this session" button is a plain form (works with JS
+    // off), so its real submit event must not wipe either: emptying
+    // #flow here would remove the very form submitting it, and browsers
+    // cancel a submission whose form has been disconnected from the
+    // document — the page would go blank and POST /clear never go out.
+    // The handler only marks the navigation; pagehide does the wiping.
+    document.body.addEventListener("submit", (e) => {
+      const form = e.target;
+      if (form instanceof HTMLFormElement &&
+          form.getAttribute("action") === "/clear") {
+        clearing = true;
+      }
+    });
+    function clearThisSession() {
+      // Navigate first; the pagehide handler wipes only if the
+      // navigation actually happens, so a failed POST leaves the
+      // conversation on screen and the button retryable.
+      clearing = true;
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/clear";
+      document.body.appendChild(form);
+      form.submit();
+    }
+    function dismissIdleWarning() {
+      clearTimeout(idleWarnTimer);
+      const warning = document.getElementById("idle-warning");
+      if (warning) warning.remove();
+    }
+    function checkIdle() {
+      // Never clear a page the person cannot see, and never trust the
+      // timer blindly: measure wall-clock time since the last sign of
+      // life, because a sleeping or frozen device can make a timer
+      // fire long after the interval (or early, after a clock change).
+      if (document.hidden) return;
+      const remaining = idleMs - (Date.now() - lastActivity);
+      if (remaining > 0) {
+        idleTimer = setTimeout(checkIdle, remaining);
+        return;
+      }
+      showIdleWarning();
+    }
+    function showIdleWarning() {
+      if (document.getElementById("idle-warning")) return;
+      const bar = document.createElement("div");
+      bar.id = "idle-warning";
+      bar.className =
+        "alert alert-warning shadow-lg fixed inset-x-4 bottom-4 z-50";
+      bar.setAttribute("role", "alert");
+      const text = document.createElement("span");
+      text.textContent = "Still there? To protect your privacy, " +
+        "this session will be cleared shortly.";
+      const stay = document.createElement("button");
+      stay.type = "button";
+      stay.className = "btn btn-sm";
+      stay.textContent = "I'm here";
+      stay.addEventListener("click", (e) => {
+        e.stopPropagation();
+        armIdleTimer();
+      });
+      const clearNow = document.createElement("button");
+      clearNow.type = "button";
+      clearNow.className = "btn btn-sm btn-outline";
+      clearNow.textContent = "Clear now";
+      clearNow.addEventListener("click", (e) => {
+        e.stopPropagation();
+        dismissIdleWarning();
+        clearThisSession();
+      });
+      bar.append(text, stay, clearNow);
+      document.body.appendChild(bar);
+      // The clear waits out this second grace period unless someone
+      // answers; while the tab is hidden it waits for them to return.
+      idleWarnTimer = setTimeout(() => {
+        if (!document.hidden) clearThisSession();
+      }, IDLE_WARN_GRACE_MS);
+    }
+    function armIdleTimer() {
+      lastActivity = Date.now();
+      hiddenRemaining = null;
+      clearTimeout(idleTimer);
+      dismissIdleWarning();
+      // Only a document that can hold a conversation needs the timer;
+      // an unusable setting (see idleSeconds above) means no timer.
+      if (idleSeconds <= 0 || !document.getElementById("flow")) return;
+      idleTimer = setTimeout(checkIdle, idleMs);
+    }
+    document.body.addEventListener("input", armIdleTimer);
+    document.body.addEventListener("keydown", armIdleTimer);
+    document.body.addEventListener("click", armIdleTimer);
+    // scroll targets document (never reaches body), so listen on window
+    window.addEventListener("scroll", armIdleTimer);
+    document.body.addEventListener("wheel", armIdleTimer);
+    document.body.addEventListener("pointermove", armIdleTimer);
+    // Pause the countdown while the tab is hidden (someone reading in
+    // another app, or the device asleep) and resume with the time that
+    // was left, so time the person could not see the page never counts
+    // toward clearing it.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        clearTimeout(idleTimer);
+        hiddenRemaining = Math.max(0, idleMs - (Date.now() - lastActivity));
+      } else if (hiddenRemaining !== null) {
+        const remaining = hiddenRemaining;
+        hiddenRemaining = null;
+        dismissIdleWarning();
+        if (idleSeconds <= 0 || !document.getElementById("flow")) return;
+        // Shift the anchor so checkIdle measures the same remainder.
+        lastActivity = Date.now() - (idleMs - remaining);
+        checkIdle();
+      }
+    });
+    armIdleTimer();
   </script>
 </body>
 </html>

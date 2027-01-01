@@ -36,6 +36,23 @@
   these programs don't cover.
 </p>
 
+{# Done, or stepping away (E2-T4): POST /clear answers with
+   Clear-Site-Data, so the browser drops its own copy of this report —
+   and Back cannot redisplay it. A plain form, not an HTMX one: the
+   answer is a redirect to /, not a fragment for #flow, so it works the
+   same with JS off. #}
+<div class="text-center mt-6 print-hide">
+  <form method="post" action="/clear">
+    <button type="submit" class="btn btn-outline btn-sm">
+      Clear this session
+    </button>
+  </form>
+  <p class="text-xs opacity-60 mt-2">
+    Empties the results out of this browser. OpenHand never stored
+    them.
+  </p>
+</div>
+
 <FeedbackForm :prior_narrative="prior_narrative"
               :round_num="round_num"
               :profile_json="profile_json"

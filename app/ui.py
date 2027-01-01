@@ -71,4 +71,7 @@ catalog.add_folder(Path(__file__).resolve().parent / "components")
 catalog.jinja_env.globals.update(
     public_base_url=config.PUBLIC_BASE_URL,
     public_host=urlsplit(config.PUBLIC_BASE_URL).netloc,
+    # Every page's idle timer reads this (Layout.jinja), so changing
+    # IDLE_TIMEOUT changes the shipped pages too.
+    idle_timeout=config.IDLE_TIMEOUT,
 )
