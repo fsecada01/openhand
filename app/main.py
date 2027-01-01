@@ -90,8 +90,8 @@ async def clear():
     the report lives only in the page's live DOM (HTMX fragments in
     #flow), never in the cache Clear-Site-Data clears, and that header
     does not evict the back/forward cache — so Layout.jinja wipes #flow
-    before navigating here (and Safari, which ignores Clear-Site-Data
-    entirely, relies on that wipe alone).
+    from a pagehide handler as it navigates here (and Safari, which
+    ignores Clear-Site-Data entirely, relies on that wipe alone).
     """
     return RedirectResponse(
         url="/",

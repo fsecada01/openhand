@@ -86,6 +86,48 @@ def test_results_page_offers_a_clear_this_session_button(monkeypatch):
     )
 
 
+def test_the_clear_button_navigates_before_the_page_is_wiped():
+    """The button's form must survive its own submission, and a POST
+    that never becomes a navigation must not blank the page. Two ways
+    clearing used to break this: a submit handler that emptied #flow
+    removed the very form submitting it — browsers cancel such a
+    submission as disconnected, so POST /clear never went out and the
+    page just went blank — and clearThisSession() wiped before it knew
+    the navigation would happen, so a failed POST (offline, proxy 5xx)
+    left a blank page with no retry. The shipped script (the same one
+    on every page, Layout.jinja) must therefore only wipe #flow from a
+    pagehide handler, which fires once the /clear navigation is under
+    way, and never from the submit path."""
+    with TestClient(app) as client:
+        html = client.get("/").text
+    # The wipe hangs off pagehide, and only runs for a /clear
+    # navigation (the "clearing" flag).
+    assert re.search(r'"pagehide"[^;]{0,120}wipeConversation', html, re.S), (
+        "no pagehide wipe: a submission that never becomes a navigation "
+        "would still blank the page"
+    )
+    # clearThisSession() navigates without wiping first.
+    clear_fn = re.search(
+        r"function clearThisSession\(\)\s*\{(.*?)\}", html, re.S
+    )
+    assert clear_fn, "clearThisSession() is missing from the script"
+    assert "form.submit()" in clear_fn.group(1)
+    assert "wipeConversation" not in clear_fn.group(1), (
+        "clearThisSession wipes before the POST: a failed submission "
+        "would leave a blank, unretryable page"
+    )
+    # No submit handler may empty the conversation: that removes the
+    # button's own form mid-submission and the browser cancels it, so
+    # POST /clear never goes out.
+    for listener in re.finditer(
+        r'addEventListener\(\s*"submit".*?\}\);', html, re.S
+    ):
+        assert "wipeConversation" not in listener.group(0), (
+            "a submit handler wipes #flow and cancels the button's "
+            "own submission"
+        )
+
+
 # --- idle timeout
 
 
