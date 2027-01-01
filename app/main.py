@@ -9,7 +9,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from app import config
+from app import config, content_store
 from app.db import init_db
 from app.logging_config import configure_logging
 from app.privacy import log_failure
@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # D9: fail startup (and therefore CI) on content that is missing
+    # provenance or overdue for review, before anything else runs.
+    content_store.load(content_store.CONTENT_DIR)
     init_db()
     yield
 
