@@ -179,8 +179,9 @@
     // (see data-idle-timeout above) pass with no sign of life, submit
     // the same POST the "Clear this session" button uses — the answer
     // carries Clear-Site-Data, so the browser drops its copy and lands
-    // on /. Re-armed on every input, so reading a long report or
-    // filling in a form doesn't time the person out mid-way.
+    // on /. Re-armed on input, scrolling, or pointer movement, so
+    // reading a long report or filling in a form doesn't time the
+    // person out mid-way.
     const idleSeconds = Number(document.body.dataset.idleTimeout);
     let idleTimer = null;
     function clearThisSession() {
@@ -193,13 +194,20 @@
     function armIdleTimer() {
       clearTimeout(idleTimer);
       // An unusable setting means no timer, never one that fires at
-      // once and wipes the page as it loads.
+      // once and wipes the page as it loads. setTimeout delays above
+      // 2^31-1 ms overflow and fire immediately, so absurd values
+      // (say, "one month" in seconds) are treated as no timer too.
       if (!Number.isFinite(idleSeconds) || idleSeconds <= 0) return;
+      if (idleSeconds > 2147483) return;
       idleTimer = setTimeout(clearThisSession, idleSeconds * 1000);
     }
     document.body.addEventListener("input", armIdleTimer);
     document.body.addEventListener("keydown", armIdleTimer);
     document.body.addEventListener("click", armIdleTimer);
+    // scroll targets document (never reaches body), so listen on window
+    window.addEventListener("scroll", armIdleTimer);
+    document.body.addEventListener("wheel", armIdleTimer);
+    document.body.addEventListener("pointermove", armIdleTimer);
     armIdleTimer();
   </script>
 </body>

@@ -75,8 +75,8 @@ RATE_LIMIT_SCREEN: str = config("RATE_LIMIT_SCREEN", default="10/minute")
 # Seconds of inactivity before a page clears itself (E2-T4): every page
 # ships the timer (see Layout.jinja), which posts to /clear once it
 # fires — an answer with a Clear-Site-Data header that sends the browser
-# home. Re-armed on input, so reading a long report doesn't cost the
-# person their results.
+# home. Re-armed on input, scrolling, or pointer movement, so reading a
+# long report doesn't cost the person their results.
 IDLE_TIMEOUT: int = config("IDLE_TIMEOUT", default=600, cast=int)
 
 # Addresses allowed to set X-Forwarded-For, handed to uvicorn's
