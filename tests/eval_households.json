@@ -526,6 +526,69 @@
       "expected_caveats": {
         "snap": []
       }
+    },
+    {
+      "name": "oh_noncitizen_member_gets_no_result",
+      "as_of": "2026-12-01",
+      "note": "A member is not a citizen: category rules are not modeled, so SNAP and Medicaid give no result (USDA FNS memo 2025-10-31; CMS SHO 26-001).",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 1200, "monthly_earned_income": 1200,
+        "num_children": 2, "child_ages": [4, 9], "adult_age": 30,
+        "household_has_noncitizen_member": "yes"
+      },
+      "expected": {
+        "snap": "undetermined",
+        "medicaid_adult": "undetermined",
+        "medicaid_chip_children": "undetermined"
+      },
+      "expected_caveats": {
+        "snap": ["immigration_category:applies"],
+        "medicaid_adult": ["immigration_category:applies"],
+        "medicaid_chip_children": ["immigration_category:applies"]
+      }
+    },
+    {
+      "name": "oh_citizenship_not_disclosed_gets_no_result",
+      "as_of": "2026-12-01",
+      "note": "Prefer not to say is treated like a yes, worded conditionally.",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 1200, "monthly_earned_income": 1200,
+        "num_children": 2, "child_ages": [4, 9], "adult_age": 30,
+        "household_has_noncitizen_member": "prefer_not_to_say"
+      },
+      "expected": {
+        "snap": "undetermined",
+        "medicaid_adult": "undetermined",
+        "medicaid_chip_children": "undetermined"
+      },
+      "expected_caveats": {
+        "snap": ["immigration_category:may_apply"],
+        "medicaid_adult": ["immigration_category:may_apply"],
+        "medicaid_chip_children": ["immigration_category:may_apply"]
+      }
+    },
+    {
+      "name": "oh_all_citizens_is_screened_as_usual",
+      "as_of": "2026-12-01",
+      "note": "A stated no changes nothing.",
+      "profile": {
+        "state": "OH", "household_size": 3,
+        "monthly_gross_income": 1200, "monthly_earned_income": 1200,
+        "num_children": 2, "child_ages": [4, 9], "adult_age": 30,
+        "household_has_noncitizen_member": "no"
+      },
+      "expected": {
+        "snap": "likely_eligible",
+        "medicaid_adult": "likely_eligible",
+        "medicaid_chip_children": "likely_eligible"
+      },
+      "expected_caveats": {
+        "snap": [],
+        "medicaid_adult": [],
+        "medicaid_chip_children": []
+      }
     }
   ]
 }

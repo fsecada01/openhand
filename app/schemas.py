@@ -42,6 +42,14 @@ class BusinessStructure(StrEnum):
     other = "other"
 
 
+class NoncitizenAnswer(StrEnum):
+    """Is anyone in the household not a U.S. citizen?"""
+
+    no = "no"
+    yes = "yes"
+    prefer_not_to_say = "prefer_not_to_say"
+
+
 class HouseholdProfile(BaseModel):
     """Validated input to the deterministic eligibility engine."""
 
@@ -111,6 +119,9 @@ class HouseholdProfile(BaseModel):
     liquid_assets: float | None = Field(default=None, ge=0)
     has_disability: bool = False
     is_veteran: bool = False
+    # None means never asked or not stated. Never saved, logged, or
+    # sent to search; see app.engine.immigration.
+    household_has_noncitizen_member: NoncitizenAnswer | None = None
     monthly_dependent_care_cost: float | None = Field(default=None, ge=0)
     monthly_medical_expenses: float | None = Field(default=None, ge=0)
     # None means "never mentioned"; only an explicit False rules out the
@@ -732,6 +743,15 @@ class SupplementalHousingFacts(BaseModel):
         description="Monthly out-of-pocket medical expenses for an "
         "elderly or disabled household member.",
     )
+    household_has_noncitizen_member: NoncitizenAnswer | None = Field(
+        default=None,
+        description="Whether anyone in the household is not a U.S. "
+        "citizen. 'yes' only if the person says so; 'no' only if they "
+        "say everyone in the household is a citizen; "
+        "'prefer_not_to_say' only if they say they would rather not "
+        "answer. Otherwise null. Never infer it from a name, language, "
+        "country, or anything else.",
+    )
 
 
 class SupplementalSelfEmploymentFacts(BaseModel):
@@ -892,6 +912,8 @@ class Caveat(BaseModel):
     code: str
     certainty: Literal["applies", "may_apply"]
     text: str
+    # Where to get help with what the warning describes, if anywhere.
+    help_url: str | None = None
 
 
 class Determination(BaseModel):

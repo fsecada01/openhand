@@ -11,6 +11,7 @@ import json
 import logging
 
 from app import config
+from app.engine import immigration
 from app.llm import guard
 from app.llm.client import get_client
 from app.logging_utils import log_api_call
@@ -57,13 +58,23 @@ Hard rules:
 def explain(
     profile: HouseholdProfile, determinations: list[Determination]
 ) -> Explanation:
+    # The citizenship answer stays out, so a result it withheld is left
+    # out too: its caveat would say what the answer was. The card says
+    # what the person needs to hear.
+    shown = [
+        d
+        for d in determinations
+        if all(c.code != immigration.CODE for c in d.caveats)
+    ]
     payload = {
-        "household": profile.model_dump(mode="json"),
+        "household": profile.model_dump(
+            mode="json", exclude={"household_has_noncitizen_member"}
+        ),
         # The coverage lists are for the person to read as the engine
         # wrote them; the model has nothing to add to them.
         "determinations": [
             d.model_dump(mode="json", exclude={"modeled", "not_modeled"})
-            for d in determinations
+            for d in shown
         ],
     }
     client = get_client()
@@ -85,4 +96,6 @@ def explain(
         )
     # Raises rather than returning prose that contradicts the engine;
     # both callers already fall back to the result cards alone.
-    return guard.check(response.parsed_output, determinations, profile)
+    # Checked against what the model was shown: it was never told of a
+    # withheld result, so it cannot be faulted for leaving it out.
+    return guard.check(response.parsed_output, shown, profile)

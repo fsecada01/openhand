@@ -1,4 +1,4 @@
-{#def question, prior_narrative, round_num=1 #}
+{#def question, prior_narrative, round_num=1, noncitizen="" #}
 <div class="card bg-base-100 shadow-lg border border-base-300/60">
   <div class="card-body">
     {# A person asking a follow-up, not a system throwing an alert. #}
@@ -20,6 +20,7 @@
                 class="textarea textarea-bordered w-full mt-3
                        focus:textarea-primary transition-colors"
                 placeholder="Your answer..."></textarea>
+      <CitizenQuestion :noncitizen="noncitizen" />
       <div class="card-actions justify-between items-center mt-3">
         <button type="submit" name="finalize" value="1"
                 formnovalidate class="btn btn-ghost btn-sm">
