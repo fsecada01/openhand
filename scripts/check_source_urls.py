@@ -15,6 +15,7 @@ from collections.abc import Iterable
 
 import httpx
 
+from app import content_store
 from app.engine import eitc, medicaid, medicare, snap
 from app.engine import thresholds as t
 
@@ -28,8 +29,8 @@ NO_SUCH_HOST = {
 
 
 def source_urls() -> list[str]:
-    """Every `source_url` a determination or a threshold table names,
-    and every apply link a result card shows."""
+    """Every `source_url` a determination, a threshold table, or a
+    content entry names, and every apply link a result card shows."""
     tables = [
         *t.THRESHOLD_SETS,
         *t.SNAP_YEARS.values(),
@@ -38,6 +39,9 @@ def source_urls() -> list[str]:
     urls = {table.source_url for table in tables}
     urls |= {medicaid.SOURCE_URL, medicare.SOURCE_URL}
     urls |= {m.APPLY_URL for m in (snap, medicaid, medicare, eitc)}
+    urls |= {
+        e.source_url for e in content_store.load(content_store.CONTENT_DIR)
+    }
     return sorted(urls)
 
 

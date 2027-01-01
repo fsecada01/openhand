@@ -62,7 +62,9 @@ def _parse_date(path: Path, field: str, value: object) -> date:
 def _load_file(path: Path) -> ContentEntry:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, yaml.YAMLError, ValueError) as exc:
+        # ValueError covers a bad UTF-8 read and an impossible date
+        # such as 2027-02-30, which yaml.safe_load raises raw.
         raise ContentError(f"{path.name}: not valid YAML ({exc})") from exc
     if not isinstance(data, dict):
         raise ContentError(f"{path.name}: expected a mapping of fields")
@@ -81,12 +83,22 @@ def _load_file(path: Path) -> ContentEntry:
         raise ContentError(
             f"{path.name}: review_by {review_by.isoformat()} is in the past"
         )
+    as_of = _parse_date(path, "as_of", data["as_of"])
+    if as_of > review_by:
+        raise ContentError(
+            f"{path.name}: as_of {as_of.isoformat()} is after review_by "
+            f"{review_by.isoformat()}"
+        )
+    if as_of > us_today():
+        raise ContentError(
+            f"{path.name}: as_of {as_of.isoformat()} is in the future"
+        )
     title = data.get("title")
     return ContentEntry(
         slug=path.stem,
         title="" if title is None else str(title),
         source_url=source_url,
-        as_of=_parse_date(path, "as_of", data["as_of"]),
+        as_of=as_of,
         review_by=review_by,
     )
 

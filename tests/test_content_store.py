@@ -6,20 +6,25 @@ threshold tables do. A file missing any of these, or overdue for
 review, fails the load, which runs at app startup and therefore in CI.
 """
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 
 SOURCE = "https://ohio.gov/jfs/snap"
 
+REVIEW_MARGIN_DAYS = 30
+
 
 def make_yaml(**overrides) -> str:
     """A valid entry, with any field set to None dropped out."""
+    from app.engine.runner import us_today
+
+    today = us_today()
     fields = {
         "title": "Getting SNAP in Ohio",
         "source_url": SOURCE,
-        "as_of": "2026-10-01",
-        "review_by": "2027-04-01",
+        "as_of": today.isoformat(),
+        "review_by": (today + timedelta(days=REVIEW_MARGIN_DAYS)).isoformat(),
     }
     fields.update(overrides)
     lines = [f"{k}: {v}" for k, v in fields.items() if v is not None]
@@ -33,13 +38,15 @@ def write(tmp_path, name, text):
 
 def test_a_valid_file_loads(tmp_path):
     from app.content_store import load
+    from app.engine.runner import us_today
 
+    today = us_today()
     write(tmp_path, "snap-ohio.yaml", make_yaml())
     (entry,) = load(tmp_path)
     assert entry.slug == "snap-ohio"
     assert entry.source_url == SOURCE
-    assert entry.as_of == date(2026, 10, 1)
-    assert entry.review_by == date(2027, 4, 1)
+    assert entry.as_of == today
+    assert entry.review_by == today + timedelta(days=REVIEW_MARGIN_DAYS)
 
 
 @pytest.mark.parametrize("missing", ["source_url", "as_of", "review_by"])
@@ -65,8 +72,9 @@ def test_a_past_review_by_fails(tmp_path):
 
 def test_a_review_by_of_today_is_still_valid(tmp_path):
     from app.content_store import load
+    from app.engine.runner import us_today
 
-    today = date.today()
+    today = us_today()
     write(tmp_path, "due.yaml", make_yaml(review_by=today.isoformat()))
     (entry,) = load(tmp_path)
     assert entry.review_by == today
@@ -76,15 +84,17 @@ def test_a_source_url_that_is_not_https_fails(tmp_path):
     from app.content_store import ContentError, load
 
     write(tmp_path, "entry.yaml", make_yaml(source_url="http://example.gov"))
-    with pytest.raises(ContentError):
+    with pytest.raises(ContentError) as exc_info:
         load(tmp_path)
+    assert "source_url" in str(exc_info.value)
 
 
 def test_an_explicit_null_title_defaults_to_empty(tmp_path):
     from app.content_store import load
 
-    # `title:` with no value is null in YAML, not absent.
-    write(tmp_path, "entry.yaml", "title:\n" + make_yaml())
+    # `title:` with no value is null in YAML, not absent; make_yaml
+    # drops a None field so the key appears exactly once, as null.
+    write(tmp_path, "entry.yaml", "title:\n" + make_yaml(title=None))
     (entry,) = load(tmp_path)
     assert entry.title == ""
 
@@ -95,6 +105,41 @@ def test_a_file_that_is_not_valid_yaml_fails(tmp_path):
     write(tmp_path, "broken.yaml", "title: [unclosed\n")
     with pytest.raises(ContentError):
         load(tmp_path)
+
+
+def test_an_impossible_date_fails(tmp_path):
+    from app.content_store import ContentError, load
+
+    write(tmp_path, "entry.yaml", make_yaml(review_by="2027-02-30"))
+    with pytest.raises(ContentError):
+        load(tmp_path)
+
+
+def test_a_future_as_of_fails(tmp_path):
+    from app.content_store import ContentError, load
+    from app.engine.runner import us_today
+
+    future = us_today() + timedelta(days=1)
+    write(tmp_path, "entry.yaml", make_yaml(as_of=future.isoformat()))
+    with pytest.raises(ContentError) as exc_info:
+        load(tmp_path)
+    assert "as_of" in str(exc_info.value)
+
+
+def test_an_as_of_after_review_by_fails(tmp_path):
+    from app.content_store import ContentError, load
+    from app.engine.runner import us_today
+
+    review_by = us_today() + timedelta(days=REVIEW_MARGIN_DAYS)
+    late = review_by + timedelta(days=1)
+    write(
+        tmp_path,
+        "entry.yaml",
+        make_yaml(review_by=review_by.isoformat(), as_of=late.isoformat()),
+    )
+    with pytest.raises(ContentError) as exc_info:
+        load(tmp_path)
+    assert "as_of" in str(exc_info.value)
 
 
 def test_startup_loads_and_validates_the_content_store(monkeypatch):
@@ -136,9 +181,10 @@ def test_the_shipped_content_store_validates():
     """What CI enforces: committed content must carry provenance and
     nothing may be overdue for review."""
     from app.content_store import CONTENT_DIR, load
+    from app.engine.runner import us_today
 
     entries = load(CONTENT_DIR)
     assert entries, "the content store needs at least one entry"
     for entry in entries:
         assert entry.source_url.startswith("https://")
-        assert entry.review_by >= date.today()
+        assert entry.review_by >= us_today()
