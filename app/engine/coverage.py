@@ -7,7 +7,7 @@ actually ran. A screen that stops early must not claim later checks.
 
 from typing import NamedTuple
 
-from app.schemas import Determination
+from app.schemas import Determination, HouseholdProfile
 
 NOTHING_CHECKED = (
     "Anything about your household, because this screener's figures "
@@ -29,6 +29,16 @@ class Coverage(NamedTuple):
             tuple(dict.fromkeys(self.modeled + modeled)),
             tuple(dict.fromkeys(self.not_modeled + not_modeled)),
         )
+
+
+def income_left_out(profile: HouseholdProfile) -> tuple[str, ...]:
+    """What the S-Corp reading of income leaves out, when it was used."""
+    if not profile.s_corp_pay_stated:
+        return ()
+    return (
+        "Household income besides your S-Corp pay, such as a second job "
+        "or a spouse's wages",
+    )
 
 
 def with_coverage(det: Determination, coverage: Coverage) -> Determination:

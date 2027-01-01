@@ -10,6 +10,7 @@ import logging
 
 from app import config
 from app.llm.client import get_client, thinking_kwargs
+from app.llm.scrub import scrub
 from app.logging_utils import log_api_call
 from app.schemas import REQUIRED_FIELDS, IntakeExtraction, IntakeFacts
 
@@ -76,7 +77,7 @@ def extract(narrative: str, round_num: int = 1) -> IntakeExtraction:
             model=config.ANTHROPIC_MODEL,
             max_tokens=MAX_TOKENS,
             system=SYSTEM,
-            messages=[{"role": "user", "content": narrative}],
+            messages=[{"role": "user", "content": scrub(narrative)}],
             output_format=IntakeFacts,
             **thinking_kwargs(config.ANTHROPIC_MODEL, MAX_TOKENS),
         )

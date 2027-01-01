@@ -21,7 +21,7 @@
    to a form the person can no longer resubmit. #}
 <form hx-post="{{ action }}" hx-target="{{ target }}"
       hx-swap="{{ swap }}" hx-indicator="this" hx-sync="this:drop"
-      hx-on::after-request="if (event.detail.successful && !event.detail.xhr.getResponseHeader('X-OpenHand-Error')) this.querySelectorAll('textarea, input, button').forEach((el) => el.disabled = true)"
+      hx-on::after-request="if (event.detail.successful && !event.detail.xhr.getResponseHeader('X-OpenHand-Error')) this.querySelectorAll('textarea, input, select, button').forEach((el) => el.disabled = true)"
       {{ attrs.render() }}>
   {{ content }}
 </form>

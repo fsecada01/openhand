@@ -14,7 +14,7 @@
     </p>
     <ul class="flex flex-wrap gap-2 mt-5 text-xs" aria-label="Privacy and trust">
       <li class="badge badge-outline gap-1.5 py-3">
-        <span aria-hidden="true">🔒</span> No account, nothing about you kept
+        <span aria-hidden="true">🔒</span> No account; OpenHand keeps nothing about you
       </li>
       <li class="badge badge-outline gap-1.5 py-3">
         <span aria-hidden="true">💚</span> Free &mdash; not a
@@ -41,9 +41,18 @@
           naming it helps us point you to the right pathway.
         </p>
         <textarea id="narrative" name="narrative" required
+                  aria-describedby="data-notice"
                   class="textarea textarea-bordered w-full min-h-32
                          focus:textarea-primary transition-colors"
                   placeholder="Tell us your situation..."></textarea>
+        <div id="data-notice" class="text-xs opacity-70">
+          Please leave out names, Social Security numbers, and street
+          addresses. What you type is sent to Anthropic&rsquo;s Claude
+          AI to be read. <RetentionTerms />
+          <a class="link" href="/about#your-data" target="_blank"
+             rel="noopener">How your information is handled (opens in a
+          new tab)</a>
+        </div>
         <div class="card-actions justify-end items-center">
           <SubmitButton />
         </div>

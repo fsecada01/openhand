@@ -52,11 +52,16 @@ flowchart LR
     A["🗣️ Plain-language<br/>narrative"] --> B["🤖 LLM intake<br/>(structured outputs)"]
     B -->|missing facts| Q["❓ One clarifying<br/>question"] --> A
     B --> C["📋 HouseholdProfile"]
-    C --> D["⚖️ Deterministic engine<br/>pure Python, cited thresholds,<br/><b>no LLM imports</b>"]
+    C --> R["👀 Read-back<br/>you check and correct it"]
+    R --> D["⚖️ Deterministic engine<br/>pure Python, cited thresholds,<br/><b>no LLM imports</b>"]
     D --> E["📑 Determinations"]
     E --> F["🤖 LLM explanation<br/>(forbidden from altering results)"]
     F --> G["💬 Plain-language answer<br/>+ apply links + sources"]
 ```
+
+Before any result, the web app shows what it understood, with units and
+how each program counts a household. Corrections are typed into a form
+and go straight to the engine, with no intake model in between.
 
 Three guardrails keep the part that has to be right, right:
 
@@ -237,7 +242,10 @@ that gets better with many hands. High-impact places to start:
 - 🗺️ **State data** — AK/HI SNAP tables, per-state CHIP and
   pregnancy limits (replace national bands with real state rules)
 - ➕ **New programs** — LIHEAP, WIC, unemployment, HUD assistance,
-  SSI/SSDI screening
+  SSI/SSDI screening. SSI does not use the poverty guidelines: it has
+  its own [federal benefit rate](https://www.ssa.gov/oact/cola/SSI.html),
+  [income exclusions](https://www.ssa.gov/ssi/text-income-ussi.htm) and
+  [resource limit](https://www.ssa.gov/ssi/text-resources-ussi.htm)
 - 🧪 **Eval households** — more hand-verified cases, especially edge
   cases you've seen in real life
 - ♿ **Accessibility & language** — plain-language review, screen
@@ -277,8 +285,16 @@ This population is a known target for scams, so the bar is high:
   after a screening through both the web form and the API.
 - **What leaves the server.** The story goes to Anthropic's Claude to
   read it; Anthropic says it deletes API inputs and outputs within 30
-  days. The web-search provider (Tavily) gets only program names, the
-  state, and a fixed category of help, never your words.
+  days, unless a message is flagged for breaking its usage rules. The
+  web-search provider (Tavily) gets only program names, the state, and
+  a fixed category of help, never your words.
+- **A best-effort scrubber** takes out things that look like Social
+  Security numbers, email addresses, phone numbers, card numbers and
+  unbroken runs of nine or more digits before text goes to Claude. It
+  misses account numbers typed in groups, phone numbers without an area
+  code, dates of birth, some numbers typed with spaces that end in 00 or
+  50, names, street addresses and anything spelled out, so please don't
+  type them.
 - **Logs** record which step failed, never the error text or anything
   you typed.
 - **Screening estimates, not decisions.** Only the agency that runs

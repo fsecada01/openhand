@@ -7,3 +7,6 @@ __pycache__/
 .ruff_cache/
 .idea/
 .serena/
+
+# written by scripts.eval_coverage
+eval-coverage.md
