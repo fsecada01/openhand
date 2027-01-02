@@ -185,19 +185,33 @@ def test_only_reference_tables_and_the_tally_exist():
 def test_htmx_history_snapshots_are_disabled(path):
     """htmx caches up to 10 history snapshots by default, keeping the
     rendered page — including the narrative in #flow — in browser
-    storage. The config must set historyCacheSize to 0, so no
-    snapshot is ever written."""
+    storage. The page must set historyCacheSize to 0 on the loaded
+    htmx.config, so no snapshot is written from here on, and clear
+    any snapshots saved before that setting. This is a static check
+    of the rendered markup; a runtime check would need a real browser
+    (none in the test stack)."""
     from app.main import app
 
     with TestClient(app) as client:
         page = client.get(path).text
-    found = re.search(r"historyCacheSize\s*[=:]\s*(\d+)", page)
+    found = re.findall(r"historyCacheSize\s*[=:]\s*(\d+)", page)
     assert found, (
         f"no htmx historyCacheSize setting on {path}: snapshots would "
         "be saved in browser storage"
     )
-    assert found.group(1) == "0", (
-        f"historyCacheSize is {found.group(1)} on {path}; it must be 0"
+    assert all(value == "0" for value in found), (
+        f"historyCacheSize is set to {found} on {path}; every setting "
+        "of it must be 0"
+    )
+    # The setting only takes effect on htmx's own config object once
+    # the library has loaded; a stub set before the script tag can be
+    # replaced by htmx's module object, so require it afterwards.
+    htmx_src = page.find("unpkg.com/htmx.org")
+    config_at = page.find("htmx.config.historyCacheSize")
+    assert htmx_src >= 0, f"no htmx script tag on {path}"
+    assert config_at > htmx_src, (
+        f"htmx.config.historyCacheSize must be set after the htmx "
+        f"script loads on {path}, not before it"
     )
 
 

@@ -25,15 +25,6 @@
         rel="stylesheet" type="text/css">
   <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4">
   </script>
-  <script>
-    // htmx caches up to 10 history snapshots in localStorage by
-    // default, which would keep a rendered page — including what the
-    // person typed in the flow — in browser storage. Set before htmx
-    // loads so no snapshot is ever written.
-    window.htmx = window.htmx || {};
-    window.htmx.config = window.htmx.config || {};
-    window.htmx.config.historyCacheSize = 0;
-  </script>
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
   <style>
     /* OpenHand theme: sage paper, spruce ink, marigold accent —
@@ -140,6 +131,22 @@
   <div id="toast-container" class="toast toast-top toast-end z-50">
   </div>
   <script>
+    // htmx caches up to 10 history snapshots in localStorage by
+    // default, which would keep a rendered page — including what the
+    // person typed in the flow — in browser storage. This script runs
+    // after the htmx library (its script tag is synchronous in
+    // <head>), so setting historyCacheSize on the loaded config stops
+    // any snapshot from being written from here on, and the removeItem
+    // clears snapshots saved before this deploy. Snapshots are only
+    // written on user-driven history changes, never during page load,
+    // so setting this here is early enough.
+    htmx.config.historyCacheSize = 0;
+    try {
+      localStorage.removeItem("htmx-history-cache");
+    } catch (e) {
+      // localStorage can throw in private mode or with storage
+      // blocked; nothing to purge, and nothing to report.
+    }
     function showToast(message) {
       const container = document.getElementById("toast-container");
       const toast = document.createElement("div");
