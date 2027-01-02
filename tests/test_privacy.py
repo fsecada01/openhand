@@ -5,6 +5,7 @@ person typed reaches Tavily.
 """
 
 import logging
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -173,6 +174,30 @@ def test_only_reference_tables_and_the_tally_exist():
     assert not extra, (
         f"New tables {sorted(extra)}: a screening must not be saved. If "
         "this is seeded reference data, add it to REFERENCE_TABLES."
+    )
+
+
+# --- #E2-T6: htmx snapshots the page into browser storage; that must
+# be off, or a snapshot would keep what the person typed.
+
+
+@pytest.mark.parametrize("path", ["/", "/about", "/mission"])
+def test_htmx_history_snapshots_are_disabled(path):
+    """htmx caches up to 10 history snapshots by default, keeping the
+    rendered page — including the narrative in #flow — in browser
+    storage. The config must set historyCacheSize to 0, so no
+    snapshot is ever written."""
+    from app.main import app
+
+    with TestClient(app) as client:
+        page = client.get(path).text
+    found = re.search(r"historyCacheSize\s*[=:]\s*(\d+)", page)
+    assert found, (
+        f"no htmx historyCacheSize setting on {path}: snapshots would "
+        "be saved in browser storage"
+    )
+    assert found.group(1) == "0", (
+        f"historyCacheSize is {found.group(1)} on {path}; it must be 0"
     )
 
 
