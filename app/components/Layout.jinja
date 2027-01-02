@@ -131,7 +131,7 @@
   <div id="toast-container" class="toast toast-top toast-end z-50">
   </div>
   <script>
-    // htmx caches up to 10 history snapshots in localStorage by
+    // htmx caches up to 10 history snapshots in sessionStorage by
     // default, which would keep a rendered page — including what the
     // person typed in the flow — in browser storage. This script runs
     // after the htmx library (its script tag is synchronous in
@@ -142,9 +142,9 @@
     // so setting this here is early enough.
     htmx.config.historyCacheSize = 0;
     try {
-      localStorage.removeItem("htmx-history-cache");
+      sessionStorage.removeItem("htmx-history-cache");
     } catch (e) {
-      // localStorage can throw in private mode or with storage
+      // sessionStorage can throw in private mode or with storage
       // blocked; nothing to purge, and nothing to report.
     }
     function showToast(message) {

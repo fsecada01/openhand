@@ -213,6 +213,16 @@ def test_htmx_history_snapshots_are_disabled(path):
         f"htmx.config.historyCacheSize must be set after the htmx "
         f"script loads on {path}, not before it"
     )
+    # htmx keeps its history cache in sessionStorage under this key, so
+    # the purge must target sessionStorage; snapshots saved before
+    # historyCacheSize was set to 0 would otherwise survive.
+    assert re.search(
+        r"sessionStorage\.removeItem\(\s*[\"']htmx-history-cache[\"']\s*\)",
+        page,
+    ), (
+        f"no purge of the htmx history cache on {path}: snapshots saved "
+        "in sessionStorage before the setting would survive"
+    )
 
 
 # --- #6: Tavily only ever sees program names, a fixed need, the state
