@@ -5,6 +5,8 @@ person typed reaches Tavily.
 """
 
 import logging
+import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -173,6 +175,98 @@ def test_only_reference_tables_and_the_tally_exist():
     assert not extra, (
         f"New tables {sorted(extra)}: a screening must not be saved. If "
         "this is seeded reference data, add it to REFERENCE_TABLES."
+    )
+
+
+# --- #E2-T6: htmx snapshots the page into browser storage; that must
+# be off, or a snapshot would keep what the person typed.
+
+
+def test_no_template_asks_htmx_to_change_browser_history():
+    """htmx only writes a history snapshot for a request that changes
+    browser history — hx-push-url, hx-history, or hx-boost. No template
+    in this app uses those attributes, so no swap it makes can write a
+    snapshot; that is the privacy property the historyCacheSize = 0
+    setting below backs up, and this test keeps it true if a template
+    ever gains one of those attributes."""
+    templates = sorted(
+        (Path(__file__).resolve().parent.parent / "app").rglob("*.jinja")
+    )
+    assert templates, "no templates found under app/"
+    for template in templates:
+        assert not re.search(
+            r"hx-(push-url|history|boost)\b", template.read_text()
+        ), (
+            f"{template.name} uses an htmx history attribute; a snapshot "
+            "of the page could be written to browser storage"
+        )
+
+
+@pytest.mark.parametrize("path", ["/", "/about", "/mission"])
+def test_htmx_history_snapshots_are_disabled(path):
+    """The ticket-mandated backstop for the property above: the page
+    must set historyCacheSize to 0 on the loaded htmx.config, so no
+    snapshot is written from here on, and purge any snapshots an
+    earlier deploy could have left in browser storage. This is a
+    static check of the rendered markup; a runtime check would need a
+    real browser (none in the test stack)."""
+    from app.main import app
+
+    with TestClient(app) as client:
+        page = client.get(path).text
+    # Match executable code, not prose: strip HTML comments and JS
+    # comments first, so a commented-out mitigation fails this test
+    # (the (?<!:) guard spares the "//" of "https://" in URLs).
+    code = re.sub(r"<!--.*?-->", "", page, flags=re.S)
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
+    code = re.sub(r"(?<!:)//[^\n]*", "", code)
+    found = re.findall(
+        r"htmx\.config\.historyCacheSize\s*=\s*(\d+)\s*;", code
+    )
+    assert found, (
+        f"no htmx historyCacheSize setting on {path}: snapshots would "
+        "be saved in browser storage"
+    )
+    assert all(value == "0" for value in found), (
+        f"historyCacheSize is set to {found} on {path}; every setting "
+        "of it must be 0"
+    )
+    # The setting only takes effect on htmx's own config object once
+    # the library has loaded, so require the htmx script tag itself —
+    # synchronous, since async, defer, or type="module" would let the
+    # inline block run before htmx exists — and the setting after it.
+    tag = re.search(
+        r"<script\b[^>]*src=\"[^\"]*htmx\.org[^\"]*\"[^>]*>", code
+    )
+    assert tag, f"no htmx script tag on {path}"
+    assert not re.search(
+        r"(?i)\basync\b|\bdefer\b|type\s*=\s*[\"']module", tag.group(0)
+    ), (
+        f"the htmx script tag on {path} must be synchronous, or the "
+        "historyCacheSize setting can run before htmx has loaded"
+    )
+    config_at = code.find("htmx.config.historyCacheSize")
+    assert config_at > tag.end(), (
+        f"htmx.config.historyCacheSize must be set after the htmx "
+        f"script loads on {path}, not before it"
+    )
+    # htmx keeps its history snapshots under the "htmx-history-cache"
+    # key — in localStorage for htmx 2.x, in sessionStorage for 1.x —
+    # so the purge must clear both stores, or snapshots saved before
+    # the setting would survive page load.
+    assert re.search(
+        r"localStorage\.removeItem\(\s*[\"']htmx-history-cache[\"']\s*\)",
+        code,
+    ), (
+        f"no purge of the htmx history cache in localStorage on {path}: "
+        "snapshots saved there before the setting would survive"
+    )
+    assert re.search(
+        r"sessionStorage\.removeItem\(\s*[\"']htmx-history-cache[\"']\s*\)",
+        code,
+    ), (
+        f"no purge of the htmx history cache in sessionStorage on {path}: "
+        "snapshots saved there before the setting would survive"
     )
 
 

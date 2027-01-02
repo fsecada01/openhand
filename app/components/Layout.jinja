@@ -131,6 +131,33 @@
   <div id="toast-container" class="toast toast-top toast-end z-50">
   </div>
   <script>
+    // htmx caches up to 10 history snapshots in browser storage by
+    // default, which would keep a rendered page — including what the
+    // person typed in the flow — in browser storage. Snapshots are
+    // only written on user-driven history changes, never during page
+    // load, so setting this here is early enough. The typeof guard
+    // keeps the rest of this script (the error toasts and the scroll
+    // handler below) alive if the htmx CDN tag fails to load — and if
+    // htmx never loaded, no snapshot can be written anyway.
+    if (typeof htmx !== "undefined" && htmx.config) {
+      htmx.config.historyCacheSize = 0;
+    }
+    // htmx keeps its history snapshots under the "htmx-history-cache"
+    // key: in localStorage for htmx 2.x, in sessionStorage for 1.x.
+    // Purge both, so snapshots saved before this deploy do not
+    // survive. Each removal in its own try: storage access can throw
+    // in private mode or with storage blocked; nothing to purge, and
+    // nothing to report.
+    try {
+      localStorage.removeItem("htmx-history-cache");
+    } catch (e) {
+      // localStorage unavailable; nothing to purge.
+    }
+    try {
+      sessionStorage.removeItem("htmx-history-cache");
+    } catch (e) {
+      // sessionStorage unavailable; nothing to purge.
+    }
     function showToast(message) {
       const container = document.getElementById("toast-container");
       const toast = document.createElement("div");
